@@ -1,5 +1,15 @@
 <script lang="ts">
-  import { prefs as loadPrefs, report as loadReport, savePrefs, type Change, type Report } from './api';
+  import {
+    checkout as loadCheckout,
+    openInEditor,
+    prefs as loadPrefs,
+    report as loadReport,
+    savePrefs,
+    type Change,
+    type Checkout,
+    type Report,
+  } from './api';
+  import CheckoutNote from './CheckoutNote.svelte';
   import { facts, fileName, groupOf, groupTitles, headline, name, subtitle, type Group } from './words';
   import { apply, resolve, type Theme, type ThemeChoice } from './themes';
   import { setMonacoTheme } from './monaco';
@@ -50,6 +60,22 @@
     })
     .catch(() => {});
   loadReport().then((r) => (report = r)).catch((e) => (error = String(e)));
+
+  // Your own checkout, for "Open in VS Code". Checked again when you come back to the tab,
+  // since you may have switched branches meanwhile.
+  let checkout = $state<Checkout | null>(null);
+  const refreshCheckout = () => loadCheckout().then((c) => (checkout = c)).catch(() => {});
+  refreshCheckout();
+
+  let notice = $state<string | null>(null);
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  async function edit(path: string, line: number) {
+    const err = await openInEditor(path, line);
+    if (!err) return;
+    notice = err;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => (notice = null), 8000);
+  }
 
   function chooseTheme(c: ThemeChoice) {
     choice = c;
@@ -129,7 +155,7 @@
     ['Moved', 'MovedEdited', 'Reordered', 'Renamed', 'Cosmetic'].includes(c.verdict.kind);
 </script>
 
-<svelte:window onkeydown={onKey} onpopstate={onHistory} />
+<svelte:window onkeydown={onKey} onpopstate={onHistory} onfocus={refreshCheckout} />
 
 <header class="sky">
   {#if !quiet}<div class="art" aria-hidden="true">{@html theme.art.header}</div>{/if}
@@ -166,6 +192,13 @@
   <button class="pill" aria-pressed={quiet} onclick={toggleQuiet}>Quiet mode</button>
 </header>
 
+{#if notice}
+  <div class="notice" role="alert">
+    <span>{notice}</span>
+    <button onclick={() => (notice = null)} aria-label="Dismiss">✕</button>
+  </div>
+{/if}
+
 {#if error}
   <p class="message">Could not load the review: {error}</p>
 {:else if !report}
@@ -178,6 +211,8 @@
     line={view.line}
     onnavigate={navigate}
     onback={() => navigate({ kind: 'review', change: selected }, true)}
+    {checkout}
+    onedit={edit}
   />
 {:else if total === 0}
   <p class="message">Nothing changed between these commits.</p>
@@ -250,11 +285,15 @@
           {#if change.after.length}
             <div class="side">
               {#each change.after as r}
-                <RegionPane region={r} rev="head" caption={`After, ${fileName(r.path)}`} tone={tone(change) ? 'moved' : 'added'} {wholeFile} onopen={() => browse('head', r.path, r.item.start)} />
+                <RegionPane region={r} rev="head" caption={`After, ${fileName(r.path)}`} tone={tone(change) ? 'moved' : 'added'} {wholeFile} onopen={() => browse('head', r.path, r.item.start)} onedit={() => edit(r.path, (r.changed[0] ?? r.item).start)} />
               {/each}
             </div>
           {/if}
         </div>
+
+        {#if change.after.length}
+          <div class="checkout"><CheckoutNote {checkout} path={change.after[0].path} reviewHead={report.head} /></div>
+        {/if}
 
         <section class="facts">
           <h3>What to know</h3>
@@ -329,6 +368,13 @@
   .fact { display: grid; grid-template-columns: 120px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--hair); }
   .keys { color: var(--sub); font-size: 13px; margin-top: 24px; }
   .message { padding: 28px; }
+  .checkout { margin-top: 8px; }
+  .notice {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 20;
+    display: flex; gap: 12px; align-items: center; max-width: 640px;
+    background: var(--ink); color: var(--paper); border-radius: 12px; padding: 12px 16px;
+  }
+  .notice button { border: 0; background: none; color: inherit; }
 
   .closing { background: var(--paper); border-radius: 14px; overflow: hidden; max-width: 720px; }
   .scene :global(svg) { display: block; width: 100%; height: auto; aspect-ratio: 1100 / 380; }

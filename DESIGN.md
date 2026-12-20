@@ -2,7 +2,7 @@
 
 A personal, local review tool for GitLab merge requests. It shows what only moved, what only looks different and what really needs reading, keeps private review notes, and shows the assembly and heap allocations of selected Rust code. It only reads from GitLab.
 
-Status: milestones 1 and 2 are implemented (`sen --range A..B [--json]`); the rest is design. "Verified" below means run on 2026-12-20 with tiny fixtures, using `sem-core` 0.30.1 and Rust 1.97 on x86_64 Linux, unless it says otherwise. Re-check on upgrade. sem-core 0.30.1 also builds and passes the regression fixtures on aarch64 macOS.
+Status: milestones 1 and 2 are implemented (`sen --range A..B [--json]`), and milestone 3 except `sen <MR url>`; the rest is design. "Verified" below means run on 2026-12-20 with tiny fixtures, using `sem-core` 0.30.1 and Rust 1.97 on x86_64 Linux, unless it says otherwise. Re-check on upgrade. sem-core 0.30.1 also builds and passes the regression fixtures on aarch64 macOS.
 
 ## Goals
 
@@ -130,11 +130,12 @@ Useful on a changed function: its callers, marked as "also changed in this MR" o
 
 **Open in VS Code** is the way out for deeper digging. Every code view has the button; it opens the current file and line.
 
-- Use a `vscode://file/<absolute path>:<line>:<column>` link. Make the editor configurable.
-- It needs real files, so open a git worktree at the commit on screen, for "before" as well as "after". Create it on first use. Never switch branches or touch the user's own checkout.
-- Say which version was opened. Edits made in that worktree do not appear in the tool.
+- It opens **the user's own checkout**: `code <repo> --goto <file>:<line>`. A separate copy would lack the user's build, settings and branch, which makes it much less useful. Make the editor configurable later.
+- sen never writes to the checkout: no branch switch, no stash, no worktree. It only reads which commit the checkout is at and which tracked files have uncommitted changes.
+- When the checkout is not at the reviewed head, or the file has uncommitted changes, say so next to the button: line numbers may differ.
+- Only for the "after" side: the checkout holds one version.
+- The editor starts without GitLab credentials in its environment.
 - VS Code may ask whether to trust the folder. Trusting it can let extensions run the MR's build scripts, so never bypass that question.
-- Offer to remove old worktrees, but never delete one with local changes.
 
 ## Notes and review progress
 
@@ -510,7 +511,7 @@ If the sandbox cannot be started from outside, either run `sen` inside it and fo
 
 1. **Done.** `sen --range A..B --json` on a local repo: list changed files, mark all lines `Unexplained`. `A...B` compares the merge base with B. Binary files and submodules are listed as skipped.
 2. **Done.** Accounting, `Backend` trait, `sem-core` adapter with pooled entities, and the Rust check. Report moved, cosmetic, renamed and unexplained lines. Also `--group item|hunk` and `--backend sem|none`.
-3. Minimal web UI: grouped changes, each as a whole item before/after, plus browsing and searching any file at both versions. Add `sen <MR url>` and the "Open in VS Code" button. One theme, as tokens; the other two and the picker once this works.
+3. **Done, except `sen <MR url>`.** Minimal web UI: grouped changes, each as a whole item before/after, plus browsing and searching any file at both versions. Add `sen <MR url>` and the "Open in VS Code" button. All three themes, the picker and quiet mode are in.
 4. Notes and reviewed marks, with re-anchoring, and go to definition / callers by name. **This is the version to use on real MRs.**
 5. Effects engine, for one crate on the host target, with before/after. Locks step 1 first, then system calls, panics and allocations on the same call graph.
 6. Locks steps 2 and 3: work done under a lock, then lock order. Add the list of real-time functions, and the target that ships.
@@ -538,7 +539,7 @@ After milestone 4, use it on 5-10 real MRs and let the misses set the order of t
 - Backend tests run against the trait, so a second backend reuses them.
 - **Context:** every change opens with its complete enclosing item, including a one-line edit in a very long function and code outside any item.
 - **Navigation:** a name with several definitions returns all of them. Content always comes from the commit shown on screen.
-- **Open in VS Code:** the opened file matches the version on screen, and the user's checkout, branch and uncommitted changes stay untouched.
+- **Open in VS Code:** the opened file and line are the ones on screen, a path out of the checkout (also through a symlink) is refused, the editor gets no credentials, and the user's checkout, branch and uncommitted changes stay untouched.
 - **Test code:** an `unwrap()` in each kind of test or bench code reports nothing; one under `cfg(any(test, feature))` is still reported.
 - **Effects:** one fixture per verified row above. Missing debug info, a trait object or an unresolved library call must give `Unknown`, never "none".
 - **LLM:** use a fake command that returns good JSON, broken JSON, unknown change ids, an error and a timeout. None may change a kind or hide a change.
@@ -560,5 +561,11 @@ After milestone 4, use it on 5-10 real MRs and let the misses set the order of t
 - Rust check: `syn` + `proc-macro2`; a changed doc comment is not cosmetic.
 - Renames: only the item's own name and names bound inside it.
 - Grouping: per item by default, `--group hunk` to compare. May change after trying it on real MRs.
-- Server and UI (milestone 3): a lean local server that serves an embedded, prebuilt frontend and a small JSON API. Library and frontend stack still to be chosen.
+- Server and UI (milestone 3): `axum` on 127.0.0.1 serves an embedded, prebuilt Svelte 5 + Vite + TypeScript frontend with Monaco, and a small JSON API. `build.rs` runs `npm ci` and `npm run build`, so building sen needs Node; `dist/` is not committed. The API needs the per-run token from the URL fragment, checks `Host`, and sends a strict CSP.
+- Themes are the mockup's three, as data in `web/src/themes.ts`. Theme and quiet mode are kept in `~/.config/sen/ui.json`.
+- Browsing: file tree, find by name, text search (`git grep` at the commit), a before/after switch that is always visible. The place is kept in the URL fragment, so back and forward work.
+- Lock files (`Cargo.lock`, `flake.lock`, `package-lock.json`, …): one needs-reading change per file, shown whole.
+- Import caveats compare what a name means, not how it is written: `crate::`, `self::` and `super::` are resolved against the module path, and names defined in the item's old file count as imported from there.
+- Open in VS Code uses the user's own checkout (see above).
+- `sen <MR url>`: token from `GITLAB_TOKEN`, else from the `glab` CLI; HTTP through `ureq`.
 - Commits: one whenever there is something new to try in the binary.

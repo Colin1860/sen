@@ -5,7 +5,10 @@
 //! - every request must name this server in its `Host` header (no DNS rebinding);
 //! - every API call must carry the per-run token, which the page gets from the URL fragment;
 //! - all assets are embedded, nothing is loaded from elsewhere (enforced by the CSP);
-//! - the API reads only the two commits under review.
+//! - the API reads only the two commits under review, plus which commit your checkout is at
+//!   and which of its files have uncommitted changes;
+//! - the one thing it starts is your editor on your checkout, without credentials in its
+//!   environment. It never writes to the checkout.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
@@ -17,7 +20,7 @@ use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use serde::Serialize;
 use eyre::{Result, WrapErr as _};
 use rust_embed::RustEmbed;
@@ -69,6 +72,8 @@ pub fn serve(repo: Repo, report: Report, port: u16, open: bool) -> Result<()> {
             .route("/files", get(api_files))
             .route("/search", get(api_search))
             .route("/prefs", get(get_prefs).put(put_prefs))
+            .route("/checkout", get(api_checkout))
+            .route("/open", post(api_open))
             .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
         let router = Router::new()
             .nest("/api", api)
@@ -238,6 +243,78 @@ async fn api_search(State(app): State<Arc<App>>, Query(q): Query<SearchQuery>) -
         })
         .into_response(),
         Err(e) => internal(e),
+    }
+}
+
+#[derive(Serialize)]
+struct Checkout {
+    /// The commit your checkout is at.
+    head: Option<String>,
+    /// Whether that is the commit under review, so that line numbers match.
+    at_review_head: bool,
+    /// Tracked files with uncommitted changes.
+    uncommitted: Vec<String>,
+}
+
+async fn api_checkout(State(app): State<Arc<App>>) -> Response {
+    let result = blocking(move || {
+        let head = app.repo.checkout_head()?;
+        let uncommitted = app.repo.uncommitted()?.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        Ok(Checkout { at_review_head: head.as_deref() == Some(app.head.as_str()), head, uncommitted })
+    })
+    .await;
+    match result {
+        Ok(c) => axum::Json(c).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Credentials the editor must not inherit: it can run tasks and extensions on the code
+/// under review.
+const SECRET_ENV: &[&str] =
+    &["GITLAB_TOKEN", "GITLAB_PRIVATE_TOKEN", "GITLAB_ACCESS_TOKEN", "GLAB_TOKEN", "CI_JOB_TOKEN"];
+
+#[derive(Deserialize)]
+struct OpenRequest {
+    path: PathBuf,
+    line: u32,
+}
+
+/// Opens VS Code on your checkout at a file and line. VS Code asks its own workspace trust
+/// question as usual; sen does not answer it.
+async fn api_open(State(app): State<Arc<App>>, axum::Json(req): axum::Json<OpenRequest>) -> Response {
+    if !is_repo_relative(&req.path) || req.line == 0 {
+        return (StatusCode::BAD_REQUEST, "path must be relative to the repository").into_response();
+    }
+    let root = app.repo.root().to_path_buf();
+    // Following symlinks, the file must still be a file inside the checkout.
+    let inside = match (root.join(&req.path).canonicalize(), root.canonicalize()) {
+        (Ok(file), Ok(root)) if file.starts_with(&root) && file.is_file() => Some(file),
+        _ => None,
+    };
+    let Some(file) = inside else {
+        return (StatusCode::NOT_FOUND, "this file is not in your checkout").into_response();
+    };
+    let mut cmd = std::process::Command::new("code");
+    cmd.arg(&root)
+        .arg("--goto")
+        .arg(format!("{}:{}", file.display(), req.line))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    for var in SECRET_ENV {
+        cmd.env_remove(var);
+    }
+    match cmd.spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("could not start `code` ({e}). In VS Code, run \"Shell Command: Install 'code' command in PATH\"."),
+        )
+            .into_response(),
     }
 }
 

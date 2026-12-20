@@ -84,3 +84,29 @@ fn files_and_search_at_a_commit() {
     assert!(repo.grep_at(&head, "fn", 1).unwrap().truncated);
     assert!(repo.grep_at(&head, "zzz", 10).unwrap().hits.is_empty());
 }
+
+#[test]
+fn checkout_head_and_uncommitted_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    git(d, &["init", "-q"]);
+    let repo = Repo::open(d).unwrap();
+    assert_eq!(repo.checkout_head().unwrap(), None);
+    assert!(repo.uncommitted().unwrap().is_empty());
+
+    std::fs::write(d.join("a.rs"), "1\n").unwrap();
+    std::fs::write(d.join("b.rs"), "1\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let head = git(d, &["rev-parse", "HEAD"]);
+    assert_eq!(repo.checkout_head().unwrap().as_deref(), Some(head.as_str()));
+    assert!(repo.uncommitted().unwrap().is_empty());
+
+    std::fs::write(d.join("a.rs"), "2\n").unwrap();
+    std::fs::write(d.join("untracked.rs"), "x\n").unwrap();
+    std::fs::write(d.join("b.rs"), "2\n").unwrap();
+    git(d, &["add", "b.rs"]);
+    let mut dirty = repo.uncommitted().unwrap();
+    dirty.sort();
+    assert_eq!(dirty, [Path::new("a.rs"), Path::new("b.rs")]);
+}

@@ -184,6 +184,28 @@ impl Repo {
         Ok(Grep { hits, truncated })
     }
 
+    /// The commit the checkout is at; `None` before the first commit.
+    pub fn checkout_head(&self) -> Result<Option<Oid>> {
+        let out = self.command(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).output().wrap_err("running git")?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        Ok(Some(String::from_utf8(out.stdout)?.trim_end().to_owned()))
+    }
+
+    /// Tracked files whose content in the checkout (staged or not) differs from HEAD.
+    /// Only reads: with GIT_OPTIONAL_LOCKS=0 git does not refresh the index.
+    pub fn uncommitted(&self) -> Result<Vec<PathBuf>> {
+        if self.checkout_head()?.is_none() {
+            return Ok(Vec::new());
+        }
+        let out = self.git(&[
+            "diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--ignore-submodules",
+            "--end-of-options", "HEAD",
+        ])?;
+        Ok(out.split(|&b| b == 0).filter(|p| !p.is_empty()).map(path_from_bytes).collect())
+    }
+
     fn command(&self, args: &[&str]) -> Command {
         command_in(&self.root, args)
     }

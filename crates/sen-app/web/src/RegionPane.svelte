@@ -10,8 +10,10 @@
     wholeFile: boolean;
     /** Open this file in the browser. */
     onopen?: () => void;
+    /** Open this place in VS Code, on the user's checkout. */
+    onedit?: () => void;
   };
-  let { region, rev, caption, tone, wholeFile, onopen }: Props = $props();
+  let { region, rev, caption, tone, wholeFile, onopen, onedit }: Props = $props();
 
   let text = $state<string | null | undefined>(undefined);
   $effect(() => {
@@ -30,7 +32,10 @@
 <section class="region">
   <header>
     <span>{caption}</span>
-    {#if onopen}<button class="open" onclick={onopen}>Open file</button>{/if}
+    <span class="actions">
+      {#if onopen}<button class="open" onclick={onopen}>Open file</button>{/if}
+      {#if onedit}<button class="open" onclick={onedit}>VS Code</button>{/if}
+    </span>
   </header>
   {#if text === undefined}
     <p class="note">Loading…</p>

@@ -1,7 +1,8 @@
 <script lang="ts">
   import CodePane from './CodePane.svelte';
   import TreeDir from './TreeDir.svelte';
-  import { file, fileList, search, type GrepHit, type Lines, type Report, type Rev } from './api';
+  import { file, fileList, search, type Checkout, type GrepHit, type Lines, type Report, type Rev } from './api';
+  import CheckoutNote from './CheckoutNote.svelte';
   import { tree, type View } from './nav';
 
   type Props = {
@@ -11,8 +12,10 @@
     line: number | null;
     onnavigate: (v: View, push: boolean) => void;
     onback: () => void;
+    checkout: Checkout | null;
+    onedit: (path: string, line: number) => void;
   };
-  let { report, rev, path, line, onnavigate, onback }: Props = $props();
+  let { report, rev, path, line, onnavigate, onback, checkout, onedit }: Props = $props();
 
   const go = (v: { rev?: Rev; path?: string | null; line?: number | null }, push = true) =>
     onnavigate({ kind: 'browse', rev: v.rev ?? rev, path: v.path === undefined ? path : v.path, line: v.line ?? null }, push);
@@ -167,8 +170,14 @@
       {#if path}
         <h2 class="code">{path}</h2>
       {/if}
+      {#if path && rev === 'head' && text}
+        <button class="outline" onclick={() => onedit(path!, line ?? 1)}>Open in VS Code</button>
+      {/if}
       <span class={['badge', rev]}>{rev === 'base' ? 'Before' : 'After'} · {short(rev)}</span>
     </div>
+    {#if path && rev === 'head'}
+      <CheckoutNote {checkout} {path} reviewHead={report.head} />
+    {/if}
     <section class="file">
       {#if !path}
         <p class="note big">Pick a file on the left, or search with <kbd>/</kbd>. <kbd>v</kbd> switches between before and after.</p>
@@ -234,7 +243,7 @@
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 12px; }
   .bar { display: flex; align-items: center; gap: 14px; }
   .bar h2 { font-size: 16px; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .bar .badge { margin-left: auto; }
+
   .badge { border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 700; white-space: nowrap; border: 1px solid var(--border); }
   .badge.base { background: var(--del); }
   .badge.head { background: var(--add); }

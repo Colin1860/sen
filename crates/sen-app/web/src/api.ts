@@ -76,3 +76,19 @@ export async function savePrefs(p: Prefs): Promise<void> {
     body: JSON.stringify(p),
   });
 }
+
+export type Checkout = { head: string | null; at_review_head: boolean; uncommitted: string[] };
+
+export async function checkout(): Promise<Checkout> {
+  return (await get('checkout')).json();
+}
+
+/** Opens VS Code on the user's own checkout. Resolves to an error message, or null. */
+export async function openInEditor(path: string, line: number): Promise<string | null> {
+  const res = await fetch('./api/open', {
+    method: 'POST',
+    headers: { 'x-sen-token': token, 'content-type': 'application/json' },
+    body: JSON.stringify({ path, line }),
+  });
+  return res.ok ? null : await res.text();
+}
