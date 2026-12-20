@@ -1,28 +1,68 @@
 <script lang="ts">
-  import { report as loadReport, type Change, type Report } from './api';
+  import { prefs as loadPrefs, report as loadReport, savePrefs, type Change, type Report } from './api';
   import { facts, fileName, groupOf, groupTitles, headline, name, subtitle, type Group } from './words';
+  import { apply, resolve, type Theme, type ThemeChoice } from './themes';
+  import { setMonacoTheme } from './monaco';
   import RegionPane from './RegionPane.svelte';
+  import Lantern from './Lantern.svelte';
+  import ThemePicker from './ThemePicker.svelte';
 
   let report = $state<Report | null>(null);
   let error = $state<string | null>(null);
+
   // The selected change lives in the URL fragment next to the token: `#t=…&c=3`.
   const params = () => new URLSearchParams(location.hash.slice(1));
   let selected = $state(Number(params().get('c') ?? 0) || 0);
   let wholeFile = $state(false);
   // Read marks live in memory for now; they are stored with milestone 4.
   let read = $state<Set<number>>(new Set());
+  let finished = $state(false);
 
+  // Theme: "follow the day" is resolved when the review opens, never in the middle of it.
+  let choice = $state<ThemeChoice>('day');
+  let quiet = $state(false);
+  let theme = $state<Theme>(resolve('day'));
+
+  $effect(() => {
+    apply(theme);
+    setMonacoTheme(theme.tokens);
+  });
+
+  loadPrefs()
+    .then((p) => {
+      choice = p.theme ?? 'day';
+      quiet = p.quiet;
+      theme = resolve(choice);
+    })
+    .catch(() => {});
   loadReport().then((r) => (report = r)).catch((e) => (error = String(e)));
+
+  function chooseTheme(c: ThemeChoice) {
+    choice = c;
+    theme = resolve(c);
+    savePrefs({ theme: c, quiet });
+  }
+
+  function toggleQuiet() {
+    quiet = !quiet;
+    savePrefs({ theme: choice, quiet });
+  }
 
   const groups: Group[] = ['reading', 'moved', 'looks'];
   const ordered = $derived(
     report ? groups.flatMap((g) => report!.changes.map((c, i) => [c, i] as const).filter(([c]) => groupOf(c) === g)) : [],
   );
+  const inGroup = (g: Group) => ordered.filter(([c]) => groupOf(c) === g);
   const change = $derived(report?.changes[selected]);
+  const heading = $derived(change ? headline(change) : ['', '']);
+  const total = $derived(report?.changes.length ?? 0);
+  // Lanterns stay readable up to this many changes; past it a progress bar stands in.
+  const MAX_LANTERNS = 24;
 
   function select(i: number) {
     selected = i;
     wholeFile = false;
+    finished = false;
     const p = params();
     p.set('c', String(i));
     history.replaceState(null, '', `#${p}`);
@@ -36,52 +76,81 @@
 
   function toggleRead(i: number) {
     const s = new Set(read);
-    s.has(i) ? s.delete(i) : s.add(i);
+    const marking = !s.has(i);
+    marking ? s.add(i) : s.delete(i);
     read = s;
+    if (!marking) return;
+    if (s.size === total) {
+      finished = true;
+      return;
+    }
+    // On to the next unread change, in sidebar order.
+    const pos = ordered.findIndex(([, j]) => j === i);
+    const next = [...ordered.slice(pos + 1), ...ordered.slice(0, pos)].find(([, j]) => !s.has(j));
+    if (next) select(next[1]);
+  }
+
+  function reviewAgain() {
+    read = new Set();
+    finished = false;
+    if (ordered[0]) select(ordered[0][1]);
   }
 
   function onKey(e: KeyboardEvent) {
     if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'j') step(1);
     else if (e.key === 'k') step(-1);
     else if (e.key === 'f') wholeFile = !wholeFile;
     else if (e.key === 'm') toggleRead(selected);
   }
 
-  const moving = (c: Change) => ['Moved', 'MovedEdited', 'Reordered', 'Renamed', 'Cosmetic'].includes(c.verdict.kind);
-  const inGroup = (g: Group) => ordered.filter(([c]) => groupOf(c) === g);
-  const heading = $derived(change ? headline(change) : ['', '']);
-  const tone = $derived(change ? moving(change) : false);
+  const crosses = (c: Change) =>
+    (c.verdict.kind === 'Moved' || c.verdict.kind === 'Reordered') && c.before.length > 0 && c.after.length > 0;
+  const tone = (c: Change) =>
+    ['Moved', 'MovedEdited', 'Reordered', 'Renamed', 'Cosmetic'].includes(c.verdict.kind);
 </script>
 
 <svelte:window onkeydown={onKey} />
 
 <header class="sky">
+  {#if !quiet}<div class="art" aria-hidden="true">{@html theme.art.header}</div>{/if}
   <div class="title">
     <h1>{report?.title ?? 'Chihiro'}</h1>
     {#if report}<p>{report.base.slice(0, 10)} to {report.head.slice(0, 10)}</p>{/if}
   </div>
-  {#if report}
-    <nav class="lanterns" aria-label="Changes">
-      {#each ordered as [c, i] (i)}
-        <button
-          class={['lantern', { lit: read.has(i), current: i === selected }]}
-          title={name(c)}
-          aria-label={`${name(c)}${read.has(i) ? ', read' : ''}`}
-          onclick={() => select(i)}
-        ></button>
-      {/each}
-    </nav>
-    <p class="progress">{read.size} of {report.changes.length} read</p>
+  {#if report && total > 0}
+    {#if total <= MAX_LANTERNS}
+      <nav class="lanterns" aria-label="Changes">
+        {#each ordered as [c, i] (i)}
+          <button
+            class="lantern"
+            title={name(c)}
+            aria-label={`${name(c)}, ${read.has(i) ? 'read' : 'not read yet'}`}
+            aria-current={i === selected && !finished}
+            onclick={() => select(i)}
+          >
+            <Lantern {theme} {quiet} lit={read.has(i)} current={i === selected && !finished} />
+          </button>
+        {/each}
+      </nav>
+    {:else}
+      <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={total} aria-valuenow={read.size}>
+        <div style:width={`${(read.size / total) * 100}%`}></div>
+      </div>
+    {/if}
+    <p class="progress">{read.size} of {total} read</p>
   {/if}
+  <ThemePicker {choice} onchoose={chooseTheme} />
+  <button class="pill" aria-pressed={quiet} onclick={toggleQuiet}>Quiet mode</button>
 </header>
 
 {#if error}
-  <p class="error">Could not load the review: {error}</p>
+  <p class="message">Could not load the review: {error}</p>
 {:else if !report}
-  <p class="loading">Loading…</p>
-{:else if report.changes.length === 0}
-  <p class="loading">Nothing changed between these commits.</p>
+  <p class="message">Loading…</p>
+{:else if total === 0}
+  <p class="message">Nothing changed between these commits.</p>
 {:else}
   <div class="layout">
     <aside>
@@ -89,7 +158,7 @@
         {#if inGroup(g).length}
           <h2>{groupTitles[g]}</h2>
           {#each inGroup(g) as [c, i] (i)}
-            <button class={['item', { active: i === selected }]} onclick={() => select(i)}>
+            <button class={['item', { on: i === selected && !finished }]} onclick={() => select(i)}>
               <span class="code">{name(c)}</span>
               <small>{subtitle(c)}</small>
               {#if read.has(i)}<span class="tick" aria-label="read">✓</span>{/if}
@@ -105,7 +174,20 @@
       {/if}
     </aside>
 
-    {#if change}
+    {#if finished}
+      <main>
+        <section class="closing">
+          {#if !quiet}<div class="scene" role="img" aria-label="All lanterns lit">{@html theme.art.closing}</div>{/if}
+          <div class="closing-text">
+            <div>
+              <h2>{quiet ? 'All changes read.' : theme.closing}</h2>
+              <p>All {total} changes read.</p>
+            </div>
+            <button class="outline" onclick={reviewAgain}>Review again</button>
+          </div>
+        </section>
+      </main>
+    {:else if change}
       <main>
         <div class="top">
           <div>
@@ -117,18 +199,28 @@
           </button>
         </div>
 
-        <div class={['panes', { single: !change.before.length || !change.after.length }]}>
+        <div
+          class={[
+            'panes',
+            { single: !change.before.length || !change.after.length, 'with-crossing': crosses(change) && !quiet },
+          ]}
+        >
           {#if change.before.length}
             <div class="side">
               {#each change.before as r}
-                <RegionPane region={r} rev="base" caption={`Before, ${fileName(r.path)}`} tone={tone ? 'moved' : 'removed'} {wholeFile} />
+                <RegionPane region={r} rev="base" caption={`Before, ${fileName(r.path)}`} tone={tone(change) ? 'moved' : 'removed'} {wholeFile} />
               {/each}
             </div>
+          {/if}
+          {#if crosses(change) && !quiet}
+            {#key selected}
+              <div class="crossing" role="img" aria-label={theme.crossingLabel}>{@html theme.art.crossing}</div>
+            {/key}
           {/if}
           {#if change.after.length}
             <div class="side">
               {#each change.after as r}
-                <RegionPane region={r} rev="head" caption={`After, ${fileName(r.path)}`} tone={tone ? 'moved' : 'added'} {wholeFile} />
+                <RegionPane region={r} rev="head" caption={`After, ${fileName(r.path)}`} tone={tone(change) ? 'moved' : 'added'} {wholeFile} />
               {/each}
             </div>
           {/if}
@@ -148,52 +240,69 @@
 
 <style>
   .sky {
+    position: relative;
     height: 96px;
     background: var(--sky);
     display: flex;
     align-items: center;
-    gap: 32px;
+    gap: 24px;
     padding: 0 28px;
   }
+  .art { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  .art :global(svg) { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .sky > :not(.art) { position: relative; }
   .title { flex: 1; min-width: 0; }
-  h1 { font-size: 18px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .title p { margin: 2px 0 0; font-size: 14px; }
-  .lanterns { display: flex; gap: 8px; flex-wrap: wrap; max-width: 40vw; max-height: 72px; overflow: hidden; }
-  .lantern {
-    width: 16px; height: 22px; border-radius: 8px; border: 2px solid var(--ink-soft);
-    background: var(--code); padding: 0;
+  h1 { font-size: 18px; margin: 0; color: var(--ht); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title p { margin: 2px 0 0; font-size: 14px; color: var(--hs); }
+  .lanterns { display: flex; align-items: flex-start; height: 50px; }
+  .lantern { padding: 0; border: 0; background: none; width: 40px; height: 50px; }
+  .bar { width: 200px; height: 10px; border-radius: 5px; background: var(--paper); overflow: hidden; }
+  .bar div { height: 100%; background: #ffc44d; }
+  .progress { font-weight: 700; white-space: nowrap; color: var(--ht); margin: 0 8px; }
+  .pill {
+    background: var(--paper); border: 0; border-radius: 999px; padding: 10px 20px; font-weight: 700;
+    color: var(--ink); white-space: nowrap;
   }
-  .lantern.lit { background: #f6c445; border-color: #c4532f; }
-  .lantern.current { outline: 2px solid var(--action); outline-offset: 2px; }
-  .progress { font-weight: 700; white-space: nowrap; }
+  .pill[aria-pressed='true'] { outline: 2px solid var(--action); }
 
-  .layout { display: grid; grid-template-columns: 260px 1fr; gap: 24px; padding: 20px 28px; }
+  .layout { display: grid; grid-template-columns: 240px 1fr; gap: 24px; padding: 20px 28px 40px 12px; }
   aside h2 { font-size: 15px; margin: 18px 0 6px 12px; }
   aside h2:first-child { margin-top: 4px; }
   .item {
-    display: grid; grid-template-columns: 1fr auto; width: 100%; text-align: left;
-    background: none; border: 0; border-radius: 12px; padding: 8px 12px;
+    display: grid; grid-template-columns: 1fr auto; width: 100%; min-height: 48px; text-align: left;
+    background: transparent; border: 0; border-radius: 10px; padding: 6px 12px; color: var(--ink);
   }
-  .item small { grid-column: 1; color: var(--ink-soft); font-size: 13px; }
-  .item .tick { grid-row: 1 / 3; grid-column: 2; align-self: center; color: #2c6b35; }
-  .item.active { background: var(--selected); }
+  .item:hover { background: var(--hover); }
+  .item.on { background: var(--paper); }
+  .item small { grid-column: 1; color: var(--sub); font-size: 13px; }
+  .item .tick { grid-row: 1 / 3; grid-column: 2; align-self: center; color: var(--tick); font-weight: 700; }
   .skipped { margin: 4px 12px; }
-  .skipped small { color: var(--ink-soft); }
+  .skipped small { color: var(--sub); }
 
   main { min-width: 0; }
   .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
   .headline { font-size: 22px; margin: 0; }
   .sub { margin: 2px 0 16px; }
-  .mark {
+  .mark, .outline {
     border: 1.5px solid var(--action); color: var(--action); background: none;
     border-radius: 999px; padding: 10px 22px; font-weight: 700; white-space: nowrap;
   }
-  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .outline { border-color: var(--ink); color: var(--ink); }
+  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
   .panes.single { grid-template-columns: 1fr; }
+  .panes.with-crossing { grid-template-columns: 1fr 104px 1fr; gap: 12px; }
+  .crossing { align-self: center; width: 104px; height: 98px; border-radius: 14px; overflow: hidden; }
+  .crossing :global(svg) { width: 104px; height: 98px; display: block; }
   .side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-  .facts { margin-top: 24px; max-width: 720px; }
+  .facts { margin-top: 24px; max-width: 760px; }
   .facts h3 { font-size: 16px; margin: 0 0 6px; }
-  .fact { display: grid; grid-template-columns: 120px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
-  .keys { color: var(--ink-soft); font-size: 13px; margin-top: 24px; }
-  .loading, .error { padding: 28px; }
+  .fact { display: grid; grid-template-columns: 120px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--hair); }
+  .keys { color: var(--sub); font-size: 13px; margin-top: 24px; }
+  .message { padding: 28px; }
+
+  .closing { background: var(--paper); border-radius: 14px; overflow: hidden; max-width: 720px; }
+  .scene :global(svg) { display: block; width: 100%; height: auto; aspect-ratio: 1100 / 380; }
+  .closing-text { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 24px 32px; }
+  .closing-text h2 { margin: 0; font-size: 24px; }
+  .closing-text p { margin: 2px 0 0; }
 </style>

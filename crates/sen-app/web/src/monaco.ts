@@ -21,29 +21,25 @@ export function languageOf(path: string): string {
   return byExt[ext] ?? 'plaintext';
 }
 
-let themed = false;
-
-/** Monaco wants hex colours, so the theme is built once from the CSS tokens. */
-export function ensureTheme() {
-  if (themed) return;
-  const css = getComputedStyle(document.documentElement);
-  // Monaco only takes #rrggbb; the CSS minifier may have shortened tokens to #rgb.
-  const v = (name: string) => {
-    const c = css.getPropertyValue(name).trim();
-    return /^#[0-9a-f]{3}$/i.test(c) ? `#${[...c.slice(1)].map((d) => d + d).join('')}` : c;
-  };
+/** Monaco takes #rrggbb colours, so its theme is built from the theme's data, not from CSS. */
+export function setMonacoTheme(tokens: Record<string, string>) {
   monaco.editor.defineTheme('sen', {
-    base: 'vs',
+    base: tokens.sky && isDark(tokens.paper) ? 'vs-dark' : 'vs',
     inherit: true,
     rules: [],
     colors: {
-      'editor.background': v('--code'),
-      'editor.foreground': v('--ink'),
-      'editorLineNumber.foreground': v('--ink-soft'),
-      'editorLineNumber.activeForeground': v('--ink'),
+      'editor.background': tokens.paper,
+      'editor.foreground': tokens.ink,
+      'editorLineNumber.foreground': tokens.ln,
+      'editorLineNumber.activeForeground': tokens.ink,
     },
   });
-  themed = true;
+  monaco.editor.setTheme('sen');
+}
+
+function isDark(hex: string): boolean {
+  const n = parseInt(hex.slice(1), 16);
+  return ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 < 128;
 }
 
 export { monaco };

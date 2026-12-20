@@ -33,7 +33,7 @@
 </section>
 
 <style>
-  .region { background: var(--code); border-radius: 14px; overflow: hidden; min-width: 0; }
-  header { padding: 12px 16px; border-bottom: 1px solid var(--line); font-weight: 700; font-size: 14px; }
-  .note { padding: 16px; margin: 0; color: var(--ink-soft); }
+  .region { background: var(--paper); border-radius: 14px; overflow: hidden; min-width: 0; }
+  header { padding: 12px 16px; border-bottom: 1px solid var(--hair2); font-size: 14px; }
+  .note { padding: 16px; margin: 0; color: var(--sub); }
 </style>

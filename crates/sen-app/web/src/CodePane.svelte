@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { ensureTheme, languageOf, monaco } from './monaco';
+  import { languageOf, monaco } from './monaco';
   import type { Lines } from './api';
 
   type Props = {
@@ -19,7 +19,6 @@
   let decorations: monaco.editor.IEditorDecorationsCollection | undefined;
 
   onMount(() => {
-    ensureTheme();
     editor = monaco.editor.create(host, {
       value: text,
       language: languageOf(path),
@@ -70,7 +69,7 @@
 
 <style>
   .pane { width: 100%; min-height: 48px; }
-  :global(.hl-removed) { background: var(--diff-removed); }
-  :global(.hl-added) { background: var(--diff-added); }
-  :global(.hl-moved) { background: var(--diff-moved); }
+  :global(.hl-removed) { background: var(--del); }
+  :global(.hl-added) { background: var(--add); }
+  :global(.hl-moved) { background: var(--same); }
 </style>

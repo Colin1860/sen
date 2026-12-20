@@ -1,20 +1,10 @@
-/* A theme is only data: colour tokens (here), pictures and a closing line. Layout and the
-   meaning of diff colours never depend on it. This is "Train over the sea", the default. */
+/* Colour tokens come from themes.ts and are set on :root at start. These are the train
+   theme's values, so the page is readable before the script runs. */
 :root {
-  --sky: #a9d6ea;
-  --ground: #f0f8fa;
-  --code: #ffffff;
-  --ink: #14344c;
-  --ink-soft: #3d5a70;
-  --action: #b8432f;
-  --line: #d3e4ec;
-  --selected: #ffffff;
-
-  /* Diff colours: background tints, text stays --ink (contrast >= 4.5:1). */
-  --diff-removed: #fadcd3;
-  --diff-added: #fdeab8;
-  --diff-moved: #e3f2e6;
-  --diff-plain: transparent;
+  --ground: #f0f8fa; --ink: #14344c; --paper: #ffffff; --hair: #a4c9d4; --hair2: #d6e8ed;
+  --hover: #ddedf1; --sub: #3f5f72; --sub2: #2f5066; --ln: #456274; --border: #6f97a8;
+  --action: #b8432f; --tick: #2b6b52; --same: #e7f4eb; --add: #fff0c8; --del: #fce4e0;
+  --sky: #a9d6ea; --ht: #14344c; --hs: #14344c;
 
   --font-ui: 'Zen Maru Gothic', system-ui, sans-serif;
   --font-code: 'M PLUS 1 Code', ui-monospace, monospace;
@@ -22,13 +12,15 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-body {
-  background: var(--ground);
-  color: var(--ink);
-  font: 15px/1.45 var(--font-ui);
-}
+body { background: var(--ground); color: var(--ink); font: 15px/1.45 var(--font-ui); }
 button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 3px solid var(--action); outline-offset: 2px; }
 code, .code { font-family: var(--font-code); }
+
+/* Moved code crosses once, about 1.5 s, then stays still. */
+@keyframes cross { from { transform: translateX(-46px); } to { transform: translateX(0); } }
+.crossing .boat { animation: cross 1.5s cubic-bezier(.3, .1, .3, 1); }
+
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }

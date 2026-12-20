@@ -18,6 +18,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use serde::Serialize;
 use eyre::{Result, WrapErr as _};
 use rust_embed::RustEmbed;
 use sen_repo::{Oid, Repo};
@@ -67,6 +68,7 @@ pub fn serve(repo: Repo, report: Report, port: u16, open: bool) -> Result<()> {
             .route("/file", get(api_file))
             .route("/files", get(api_files))
             .route("/search", get(api_search))
+            .route("/prefs", get(get_prefs).put(put_prefs))
             .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
         let router = Router::new()
             .nest("/api", api)
@@ -208,13 +210,13 @@ struct SearchQuery {
     q: String,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 struct SearchResult {
     hits: Vec<Hit>,
     truncated: bool,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 struct Hit {
     path: String,
     line: usize,
@@ -235,6 +237,55 @@ async fn api_search(State(app): State<Arc<App>>, Query(q): Query<SearchQuery>) -
                 .collect(),
         })
         .into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Display preferences, kept across runs. Only these fields are stored.
+#[derive(Serialize, Deserialize, Default)]
+struct Prefs {
+    /// "day" or a theme id.
+    #[serde(default)]
+    theme: Option<String>,
+    #[serde(default)]
+    quiet: bool,
+}
+
+/// `$XDG_CONFIG_HOME/sen/ui.json`, else `~/.config/sen/ui.json`.
+fn prefs_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("sen").join("ui.json"))
+}
+
+async fn get_prefs() -> Response {
+    let prefs = prefs_path()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice::<Prefs>(&b).ok())
+        .unwrap_or_default();
+    axum::Json(prefs).into_response()
+}
+
+async fn put_prefs(axum::Json(prefs): axum::Json<Prefs>) -> Response {
+    let valid = prefs.theme.as_deref().is_none_or(|t| {
+        !t.is_empty() && t.len() <= 32 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    });
+    if !valid {
+        return (StatusCode::BAD_REQUEST, "bad theme name").into_response();
+    }
+    let Some(path) = prefs_path() else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "no home directory").into_response();
+    };
+    let write = || -> Result<()> {
+        std::fs::create_dir_all(path.parent().expect("has a parent"))?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&prefs)?)?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    };
+    match write() {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => internal(e),
     }
 }

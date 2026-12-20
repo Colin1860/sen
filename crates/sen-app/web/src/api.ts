@@ -62,3 +62,17 @@ export async function fileList(rev: Rev): Promise<string[]> {
 export async function search(rev: Rev, q: string): Promise<{ hits: GrepHit[]; truncated: boolean }> {
   return (await get('search', { rev, q })).json();
 }
+
+export type Prefs = { theme: string | null; quiet: boolean };
+
+export async function prefs(): Promise<Prefs> {
+  return (await get('prefs')).json();
+}
+
+export async function savePrefs(p: Prefs): Promise<void> {
+  await fetch('./api/prefs', {
+    method: 'PUT',
+    headers: { 'x-sen-token': token, 'content-type': 'application/json' },
+    body: JSON.stringify(p),
+  });
+}
