@@ -100,7 +100,22 @@ proptest! {
             })
             .collect();
         for c in account(&files, &claims, g) {
-            // Anything that needs no reading must really be the same code on both sides.
+            // Lines no claim took may be cosmetic on their own: then each of them must be
+            // only whitespace or a comment in its file.
+            if c.label.is_none() && !c.verdict.needs_reading() {
+                for (regions, before) in [(&c.before, true), (&c.after, false)] {
+                    for r in regions {
+                        let f = files.iter().find(|f| if before { f.old_path.as_ref() } else { f.new_path.as_ref() } == Some(&r.path)).unwrap();
+                        let text = if before { f.before.as_deref() } else { f.after.as_deref() }.unwrap();
+                        let trivia = sen_core::check::rust::trivia_lines(text).unwrap_or_default();
+                        for l in r.changed.iter().flat_map(|l| l.iter()) {
+                            prop_assert!(trivia.contains(&l), "line {l} of {:?} is not trivia: {:?}", r.path, c.verdict);
+                        }
+                    }
+                }
+                continue;
+            }
+            // Anything else that needs no reading must really be the same code on both sides.
             if !c.verdict.needs_reading() {
                 let (b, a) = (&c.before[0], &c.after[0]);
                 let text = |p: &PathBuf, before: bool| {

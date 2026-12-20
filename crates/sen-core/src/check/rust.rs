@@ -124,6 +124,28 @@ fn opens_exact_group(before: &[TokenTree], delim: Delimiter) -> bool {
     matches!(back(1), Some(TokenTree::Ident(_))) && punct(back(2), '!') && ident(back(3), "macro_rules")
 }
 
+/// The `use` items of a file, also inside inline modules: first and last line (1-based)
+/// and their text on one line. `None` if the file does not parse.
+pub fn use_items(src: &str) -> Option<Vec<(usize, usize, String)>> {
+    struct Uses<'a> {
+        lines: Vec<&'a str>,
+        out: Vec<(usize, usize, String)>,
+    }
+    impl<'ast> Visit<'ast> for Uses<'_> {
+        fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
+            use syn::spanned::Spanned as _;
+            let span = u.span();
+            let (start, end) = (span.start().line, span.end().line);
+            let text = self.lines[start - 1..end].iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ");
+            self.out.push((start, end, text));
+        }
+    }
+    let file = syn::parse_file(src).ok()?;
+    let mut v = Uses { lines: src.lines().collect(), out: Vec::new() };
+    v.visit_file(&file);
+    Some(v.out)
+}
+
 /// Lines (1-based) of `src` that hold nothing but whitespace or plain comments: they lex to no
 /// tokens and are not inside a multi-line literal. `None` if `src` does not lex.
 pub fn trivia_lines(src: &str) -> Option<BTreeSet<usize>> {

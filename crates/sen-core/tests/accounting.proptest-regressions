@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d396c6ee4e8c2aca8cfacbe03bfe499b564a01d3a3bb2fbd609e683d47bd005a # shrinks to files = [FilePair { old_path: Some("f0.rs"), new_path: Some("f0.rs"), before: Some("\nfn f() {\n}\nuse a::b;\n"), after: Some("fn f() {\n") }], g = Item

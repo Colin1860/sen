@@ -84,6 +84,18 @@ pub struct Change {
     pub before: Vec<Region>,
     pub after: Vec<Region>,
     pub verdict: Verdict,
+    /// Facts sen checked that do not change the verdict, to help reading it.
+    #[serde(default)]
+    pub hints: Vec<Hint>,
+}
+
+/// Something checked about a change, told to the reader; the verdict stays as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum Hint {
+    /// Every changed line is part of a `use` item (or blank): only imports changed. The
+    /// `use` items as written, before and after; ones on both sides unchanged are left out.
+    ImportsOnly { removed: Vec<String>, added: Vec<String> },
 }
 
 /// One side of a change: the whole item to show, and the changed lines in it.

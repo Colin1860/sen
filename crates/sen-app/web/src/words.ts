@@ -81,6 +81,7 @@ function place(c: Change): string {
     default: {
       const n = changedCount(c.before) + changedCount(c.after);
       const file = fileName(mainRegion(c)?.path ?? '');
+      if (importsOnly(c)) return `${file}, imports only`;
       if (!c.after.some((r) => r.changed.length)) return `${file}, removed`;
       if (!c.before.some((r) => r.changed.length)) return `${file}, new, ${n} lines`;
       return `${file}, ${n} lines`;
@@ -130,6 +131,7 @@ export function facts(c: Change): Fact[] {
   const out: Fact[] = [];
   switch (v.kind) {
     case 'Unexplained':
+      if (importsOnly(c)) break;
       out.push({ head: 'Not checked', text: 'No check explains these lines.' });
       if (v.claimed) out.push({ head: 'Backend guess', text: `sem-core says: ${v.claimed.toLowerCase()}. Not verified.` });
       break;
@@ -143,8 +145,17 @@ export function facts(c: Change): Fact[] {
       out.push({ head: v.evidence === 'SameText' ? 'Same text' : 'Same code', text: evidenceWords[v.evidence] });
   }
   if ('caveats' in v) for (const k of v.caveats) out.push(...caveatFacts(k));
+  for (const h of c.hints) {
+    if (h.kind === 'ImportsOnly') {
+      out.unshift({ head: 'Only imports', text: 'Every changed line is a use line. Nothing else here changed.' });
+      for (const u of h.added) out.push({ head: 'Added', text: u });
+      for (const u of h.removed) out.push({ head: 'Removed', text: u });
+    }
+  }
   return out;
 }
+
+const importsOnly = (c: Change) => c.hints.some((h) => h.kind === 'ImportsOnly');
 
 function caveatFacts(k: Caveat): Fact[] {
   if (typeof k === 'object') {

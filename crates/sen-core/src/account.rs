@@ -91,7 +91,12 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
                 }
             }
         }
-        if lines.is_empty() {
+        // A claim nothing could check, left with only blank and comment lines (its real lines
+        // went to claims inside it), would make a change that needs reading out of nothing.
+        // Those lines are left for the rules for leftovers below. With real code, its comments
+        // stay with it: a comment often explains the change next to it.
+        let unchecked = matches!(verdict, Verdict::Unexplained { .. });
+        if lines.is_empty() || (unchecked && index.all_trivia(&lines)) {
             continue;
         }
         taken.extend(lines.iter().cloned());
@@ -112,7 +117,16 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
     }
     for ((pair, hunk), lines) in by_hunk {
         let whole_hunk = lines.len() == index.hunk_size(pair, hunk);
-        let cosmetic = if whole_hunk { index.hunk_is_cosmetic(pair, hunk) } else { index.all_trivia(pair, &lines) };
+        let trivia = !whole_hunk && index.all_trivia(&lines);
+        // Blank and comment lines next to a change that needs reading go with it: the blank
+        // line above an added function belongs to that function's change.
+        if trivia && let Some(d) = drafts.iter_mut().find(|d| {
+            d.verdict.needs_reading() && !d.keep_whole && d.lines.iter().any(|k| index.hunk_of.get(k) == Some(&(pair, hunk)))
+        }) {
+            d.absorb(lines);
+            continue;
+        }
+        let cosmetic = if whole_hunk { index.hunk_is_cosmetic(pair, hunk) } else { trivia };
         let verdict = if cosmetic {
             Verdict::Cosmetic { evidence: Evidence::SameTokens, caveats: Vec::new() }
         } else {
@@ -125,8 +139,52 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
         drafts = drafts.into_iter().flat_map(|d| index.split_per_hunk(d)).collect();
     }
     let mut changes: Vec<Change> = drafts.into_iter().map(Draft::into_change).collect();
+    add_hints(&index, &mut changes);
     sort(&mut changes);
     changes
+}
+
+/// A file's `use` items: first and last line and text. `None` if not Rust or not parsed.
+type UseItems = Option<Vec<(usize, usize, String)>>;
+
+/// Facts for changes that need reading. For now: only imports changed.
+fn add_hints(index: &Index, changes: &mut [Change]) {
+    let mut uses: HashMap<(Side, PathBuf), UseItems> = HashMap::new();
+    for c in changes.iter_mut().filter(|c| c.verdict.needs_reading()) {
+        let mut sides: [Vec<String>; 2] = [Vec::new(), Vec::new()];
+        let mut only_imports = true;
+        for (side, regions, out) in [(Side::Before, &c.before, 0), (Side::After, &c.after, 1)] {
+            for r in regions {
+                let items = uses
+                    .entry((side, r.path.clone()))
+                    .or_insert_with(|| {
+                        let text = index.file_text(side, &r.path)?;
+                        is_rust(&r.path).then(|| rust::use_items(text)).flatten()
+                    })
+                    .as_ref();
+                let Some(items) = items else {
+                    only_imports = false;
+                    break;
+                };
+                for l in r.changed.iter().flat_map(|l| l.iter()) {
+                    match items.iter().find(|(s, e, _)| (*s..=*e).contains(&l)) {
+                        Some((_, _, text)) if !sides[out].contains(text) => sides[out].push(text.clone()),
+                        Some(_) => {}
+                        None if index.is_trivia(&(side, r.path.clone(), l)) => {}
+                        None => only_imports = false,
+                    }
+                }
+            }
+        }
+        let [mut removed, mut added] = sides;
+        if !only_imports || (removed.is_empty() && added.is_empty()) {
+            continue;
+        }
+        let both: Vec<String> = removed.iter().filter(|t| added.contains(t)).cloned().collect();
+        removed.retain(|t| !both.contains(t));
+        added.retain(|t| !both.contains(t));
+        c.hints.push(crate::model::Hint::ImportsOnly { removed, added });
+    }
 }
 
 /// Name, kind and parent of the item a change belongs to.
@@ -149,6 +207,25 @@ struct Draft {
 }
 
 impl Draft {
+    /// Takes in more lines, growing a frame they touch so they show inside it.
+    fn absorb(&mut self, lines: BTreeSet<LineKey>) {
+        for key in &lines {
+            let (side, path, l) = key;
+            let frames = if *side == Side::Before { &mut self.frames.0 } else { &mut self.frames.1 };
+            if frames.iter().any(|f| &f.path == path && f.lines.contains(l)) {
+                continue;
+            }
+            // Lines come in order, so a run of blank lines grows the frame one at a time.
+            let near = frames.iter_mut().filter(|f| &f.path == path).min_by_key(|f| {
+                if l < f.lines.start() { f.lines.start() - l } else { l - f.lines.end() }
+            });
+            if let Some(f) = near {
+                f.lines = *l.min(f.lines.start())..=*l.max(f.lines.end());
+            }
+        }
+        self.lines.extend(lines);
+    }
+
     fn into_change(self) -> Change {
         let side = |side: Side, frames: &[Span]| -> Vec<Region> {
             let mut rest: BTreeSet<(PathBuf, usize)> =
@@ -182,6 +259,7 @@ impl Draft {
             parent: self.label.as_ref().and_then(|l| l.parent.clone()),
             label: self.label.map(|l| l.name),
             verdict: self.verdict,
+            hints: Vec::new(),
         }
     }
 }
@@ -207,11 +285,21 @@ struct Index<'a> {
     hunk_of: BTreeMap<LineKey, (usize, usize)>,
     /// The hunks of each file pair.
     hunks: Vec<Vec<linediff::Hunk>>,
+    /// Per file pair, before and after: for Rust, the lines that are only whitespace or plain
+    /// comments, outside any literal.
+    trivia: Vec<[Option<BTreeSet<usize>>; 2]>,
 }
 
 impl<'a> Index<'a> {
     fn new(files: &'a [FilePair]) -> Self {
-        let mut index = Index { files, old: HashMap::new(), new: HashMap::new(), hunk_of: BTreeMap::new(), hunks: Vec::new() };
+        let mut index = Index {
+            files,
+            old: HashMap::new(),
+            new: HashMap::new(),
+            hunk_of: BTreeMap::new(),
+            hunks: Vec::new(),
+            trivia: Vec::new(),
+        };
         for (fi, f) in files.iter().enumerate() {
             if let (Some(p), Some(t)) = (&f.old_path, &f.before) {
                 index.old.insert(p, (fi, t.split_inclusive('\n').collect()));
@@ -232,9 +320,21 @@ impl<'a> Index<'a> {
                     }
                 }
             }
+            let trivia = |path: &Option<PathBuf>, text: &Option<String>| match (path, text) {
+                (Some(p), Some(t)) if is_rust(p) && !hunks.is_empty() => rust::trivia_lines(t),
+                _ => None,
+            };
+            index.trivia.push([trivia(&f.old_path, &f.before), trivia(&f.new_path, &f.after)]);
             index.hunks.push(hunks);
         }
         index
+    }
+
+    /// A changed line that is only whitespace or a plain comment (Rust only).
+    fn is_trivia(&self, key: &LineKey) -> bool {
+        let Some((pair, _)) = self.hunk_of.get(key) else { return false };
+        let side = if key.0 == Side::Before { 0 } else { 1 };
+        self.trivia[*pair][side].as_ref().is_some_and(|t| t.contains(&key.2))
     }
 
     fn hunk_size(&self, pair: usize, hunk: usize) -> usize {
@@ -245,17 +345,8 @@ impl<'a> Index<'a> {
 
     /// For Rust: every line is whitespace or a plain comment, outside any literal, on its side.
     /// Used for leftovers of a hunk that a claim took part of.
-    fn all_trivia(&self, pair: usize, lines: &BTreeSet<LineKey>) -> bool {
-        let f = &self.files[pair];
-        let trivia = |path: &Option<PathBuf>, text: &Option<String>| match (path, text) {
-            (Some(p), Some(t)) if is_rust(p) => rust::trivia_lines(t),
-            _ => None,
-        };
-        let (tb, ta) = (trivia(&f.old_path, &f.before), trivia(&f.new_path, &f.after));
-        lines.iter().all(|(side, _, l)| {
-            let t = if *side == Side::Before { &tb } else { &ta };
-            t.as_ref().is_some_and(|t| t.contains(l))
-        })
+    fn all_trivia(&self, lines: &BTreeSet<LineKey>) -> bool {
+        lines.iter().all(|k| self.is_trivia(k))
     }
 
     /// For Rust: applying only this hunk to the old file leaves its tokens unchanged, so the
@@ -539,6 +630,77 @@ mod tests {
         let c = account(&[f], &[], Grouping::Item);
         assert_eq!(c.len(), 1);
         assert!(matches!(c[0].verdict, Verdict::Cosmetic { .. }));
+    }
+
+    #[test]
+    fn blank_line_above_an_added_function_goes_with_it() {
+        // A module gains a function and a blank line above it. The backend claims the module
+        // as edited and the function as added; neither can be checked. The blank line must
+        // not become a change of its own.
+        let before = "mod m {\n    fn a() {}\n}\n";
+        let after = "mod m {\n    fn a() {}\n\n    fn b() {}\n}\n";
+        let f = pair(Some("a.rs"), Some("a.rs"), Some(before), Some(after));
+        let claims = [
+            claim(vec![span("a.rs", 1..=3)], vec![span("a.rs", 1..=5)], Relation::Edited),
+            claim(vec![], vec![span("a.rs", 4..=4)], Relation::Added),
+        ];
+        let c = account(&[f], &claims, Grouping::Item);
+        assert_eq!(c.len(), 1, "{c:#?}");
+        assert_eq!(c[0].verdict, Verdict::Unexplained { claimed: Some(Relation::Added) });
+        assert_eq!(c[0].after[0].item, Lines { start: 3, end: 4 });
+        assert_eq!(c[0].after[0].changed, [Lines { start: 3, end: 4 }]);
+    }
+
+    #[test]
+    fn comment_stays_with_the_code_it_explains() {
+        // A new comment above a function whose signature changed, separated from it by an
+        // unchanged attribute: one change, not a cosmetic one for the comment.
+        let before = "/// Doc.\n#[must_use]\npub fn f() {}\n";
+        let after = "/// Doc.\n// NOTE: private, see below\n#[must_use]\nfn f() {}\n";
+        let f = pair(Some("a.rs"), Some("a.rs"), Some(before), Some(after));
+        let claims = [claim(vec![span("a.rs", 1..=3)], vec![span("a.rs", 1..=4)], Relation::Edited)];
+        let c = account(&[f], &claims, Grouping::Item);
+        assert_eq!(c.len(), 1, "{c:#?}");
+        assert!(c[0].verdict.needs_reading());
+        assert_eq!(c[0].after[0].changed, [Lines { start: 2, end: 2 }, Lines { start: 4, end: 4 }]);
+    }
+
+    #[test]
+    fn import_only_change_says_so() {
+        let before = "mod tests {\n    use a::b;\n    use c::{d, e};\n\n    fn t() {}\n}\n";
+        let after = "mod tests {\n    use a::b;\n    use x::y;\n    use c::{d, e,\n        f};\n\n    fn t() {}\n}\n";
+        let f = pair(Some("a.rs"), Some("a.rs"), Some(before), Some(after));
+        let claims = [claim(vec![span("a.rs", 1..=6)], vec![span("a.rs", 1..=8)], Relation::Edited)];
+        let c = account(&[f], &claims, Grouping::Item);
+        assert_eq!(c.len(), 1, "{c:#?}");
+        assert!(c[0].verdict.needs_reading());
+        assert_eq!(
+            c[0].hints,
+            [crate::model::Hint::ImportsOnly {
+                removed: vec!["use c::{d, e};".into()],
+                added: vec!["use x::y;".into(), "use c::{d, e, f};".into()],
+            }]
+        );
+    }
+
+    #[test]
+    fn code_change_gets_no_import_hint() {
+        let before = "use a::b;\nfn f() { 1; }\n";
+        let after = "use a::c;\nfn f() { 2; }\n";
+        let f = pair(Some("a.rs"), Some("a.rs"), Some(before), Some(after));
+        let c = account(&[f], &[], Grouping::Item);
+        assert!(c.iter().all(|c| c.hints.is_empty()), "{c:#?}");
+    }
+
+    #[test]
+    fn blank_line_alone_in_an_edited_item_is_cosmetic() {
+        let before = "fn f() {\n    a();\n    b();\n}\n";
+        let after = "fn f() {\n    a();\n\n    b();\n}\n";
+        let f = pair(Some("a.rs"), Some("a.rs"), Some(before), Some(after));
+        let claims = [claim(vec![span("a.rs", 1..=4)], vec![span("a.rs", 1..=5)], Relation::Edited)];
+        let c = account(&[f], &claims, Grouping::Item);
+        assert_eq!(c.len(), 1);
+        assert!(!c[0].verdict.needs_reading(), "{:?}", c[0].verdict);
     }
 
     #[test]

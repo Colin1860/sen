@@ -27,7 +27,10 @@ export type Change = {
   before: Region[];
   after: Region[];
   verdict: Verdict;
+  /** Checked facts that do not change the verdict. */
+  hints: Hint[];
 };
+export type Hint = { kind: 'ImportsOnly'; removed: string[]; added: string[] };
 export type MergeRequest = {
   iid: number;
   title: string;
