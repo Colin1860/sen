@@ -358,7 +358,7 @@ impl<'a> Index<'a> {
             }
         };
         let imports = match (self.file_text(Side::Before, &b.path), self.file_text(Side::After, &a.path)) {
-            (Some(fb), Some(fa)) => rust::check_imports(&bt, fb, fa, b.path != a.path, &pairs),
+            (Some(fb), Some(fa)) => rust::check_imports(&bt, (fb, &b.path), (fa, &a.path), &pairs),
             _ => None,
         };
         let caveats = v.caveats_mut().expect("a checked verdict");
