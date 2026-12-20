@@ -6,13 +6,27 @@
   import RegionPane from './RegionPane.svelte';
   import Lantern from './Lantern.svelte';
   import ThemePicker from './ThemePicker.svelte';
+  import Browser from './Browser.svelte';
+  import * as nav from './nav';
 
   let report = $state<Report | null>(null);
   let error = $state<string | null>(null);
 
-  // The selected change lives in the URL fragment next to the token: `#t=…&c=3`.
-  const params = () => new URLSearchParams(location.hash.slice(1));
-  let selected = $state(Number(params().get('c') ?? 0) || 0);
+  // Where we are lives in the URL fragment next to the token (see nav.ts).
+  const start = nav.read();
+  let view = $state<nav.View>(start);
+  let selected = $state(start.kind === 'review' ? start.change : 0);
+
+  function navigate(v: nav.View, push: boolean) {
+    view = v;
+    if (v.kind === 'review') selected = v.change;
+    nav.write(v, push);
+  }
+
+  function onHistory() {
+    view = nav.read();
+    if (view.kind === 'review') selected = view.change;
+  }
   let wholeFile = $state(false);
   // Read marks live in memory for now; they are stored with milestone 4.
   let read = $state<Set<number>>(new Set());
@@ -59,13 +73,15 @@
   // Lanterns stay readable up to this many changes; past it a progress bar stands in.
   const MAX_LANTERNS = 24;
 
+  /** Stepping through changes replaces the history entry; coming from the browser adds one. */
   function select(i: number) {
-    selected = i;
     wholeFile = false;
     finished = false;
-    const p = params();
-    p.set('c', String(i));
-    history.replaceState(null, '', `#${p}`);
+    navigate({ kind: 'review', change: i }, view.kind !== 'review');
+  }
+
+  function browse(rev: 'base' | 'head', path: string | null = null, line: number | null = null) {
+    navigate({ kind: 'browse', rev, path, line }, true);
   }
 
   function step(d: number) {
@@ -97,12 +113,14 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if (view.kind !== 'review') return;
     if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'j') step(1);
     else if (e.key === 'k') step(-1);
     else if (e.key === 'f') wholeFile = !wholeFile;
     else if (e.key === 'm') toggleRead(selected);
+    else if (e.key === 'b') browse('head');
   }
 
   const crosses = (c: Change) =>
@@ -111,7 +129,7 @@
     ['Moved', 'MovedEdited', 'Reordered', 'Renamed', 'Cosmetic'].includes(c.verdict.kind);
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onpopstate={onHistory} />
 
 <header class="sky">
   {#if !quiet}<div class="art" aria-hidden="true">{@html theme.art.header}</div>{/if}
@@ -127,10 +145,10 @@
             class="lantern"
             title={name(c)}
             aria-label={`${name(c)}, ${read.has(i) ? 'read' : 'not read yet'}`}
-            aria-current={i === selected && !finished}
+            aria-current={view.kind === 'review' && i === selected && !finished}
             onclick={() => select(i)}
           >
-            <Lantern {theme} {quiet} lit={read.has(i)} current={i === selected && !finished} />
+            <Lantern {theme} {quiet} lit={read.has(i)} current={view.kind === 'review' && i === selected && !finished} />
           </button>
         {/each}
       </nav>
@@ -141,6 +159,9 @@
     {/if}
     <p class="progress">{read.size} of {total} read</p>
   {/if}
+  {#if report && view.kind === 'review'}
+    <button class="pill" onclick={() => browse('head')}>Browse files</button>
+  {/if}
   <ThemePicker {choice} onchoose={chooseTheme} />
   <button class="pill" aria-pressed={quiet} onclick={toggleQuiet}>Quiet mode</button>
 </header>
@@ -149,6 +170,15 @@
   <p class="message">Could not load the review: {error}</p>
 {:else if !report}
   <p class="message">Loading…</p>
+{:else if view.kind === 'browse'}
+  <Browser
+    {report}
+    rev={view.rev}
+    path={view.path}
+    line={view.line}
+    onnavigate={navigate}
+    onback={() => navigate({ kind: 'review', change: selected }, true)}
+  />
 {:else if total === 0}
   <p class="message">Nothing changed between these commits.</p>
 {:else}
@@ -208,7 +238,7 @@
           {#if change.before.length}
             <div class="side">
               {#each change.before as r}
-                <RegionPane region={r} rev="base" caption={`Before, ${fileName(r.path)}`} tone={tone(change) ? 'moved' : 'removed'} {wholeFile} />
+                <RegionPane region={r} rev="base" caption={`Before, ${fileName(r.path)}`} tone={tone(change) ? 'moved' : 'removed'} {wholeFile} onopen={() => browse('base', r.path, r.item.start)} />
               {/each}
             </div>
           {/if}
@@ -220,7 +250,7 @@
           {#if change.after.length}
             <div class="side">
               {#each change.after as r}
-                <RegionPane region={r} rev="head" caption={`After, ${fileName(r.path)}`} tone={tone(change) ? 'moved' : 'added'} {wholeFile} />
+                <RegionPane region={r} rev="head" caption={`After, ${fileName(r.path)}`} tone={tone(change) ? 'moved' : 'added'} {wholeFile} onopen={() => browse('head', r.path, r.item.start)} />
               {/each}
             </div>
           {/if}
@@ -232,7 +262,7 @@
             <div class="fact"><b>{f.head}</b><span>{f.text}</span></div>
           {/each}
         </section>
-        <p class="keys">j / k next and previous · f item or whole file ({wholeFile ? 'whole file' : 'item'}) · m mark as read</p>
+        <p class="keys">j / k next and previous · f item or whole file ({wholeFile ? 'whole file' : 'item'}) · m mark as read · b browse files</p>
       </main>
     {/if}
   </div>

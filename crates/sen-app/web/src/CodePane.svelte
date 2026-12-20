@@ -11,8 +11,12 @@
     /** File line numbers to highlight. */
     highlights: Lines[];
     tone: 'removed' | 'added' | 'moved';
+    /** Fill the space given by the parent instead of growing with the text. */
+    fill?: boolean;
+    /** A file line to scroll to and mark, as when following a search hit. */
+    target?: number;
   };
-  let { path, text, firstLine, highlights, tone }: Props = $props();
+  let { path, text, firstLine, highlights, tone, fill = false, target }: Props = $props();
 
   let host: HTMLDivElement;
   let editor: monaco.editor.IStandaloneCodeEditor | undefined;
@@ -41,6 +45,7 @@
     });
     decorations = editor.createDecorationsCollection();
     const fit = () => {
+      if (fill) return;
       const h = Math.min(editor!.getContentHeight(), window.innerHeight * 0.62);
       host.style.height = `${h}px`;
     };
@@ -52,23 +57,32 @@
     if (!editor) return;
     if (editor.getValue() !== text) editor.setValue(text);
     editor.updateOptions({ lineNumbers: (n: number) => String(n + firstLine - 1) });
-    decorations!.set(
-      highlights.map((l) => ({
-        range: new monaco.Range(l.start - firstLine + 1, 1, l.end - firstLine + 1, 1),
-        options: { isWholeLine: true, className: `hl-${tone}` },
-      })),
-    );
-    const first = highlights[0];
-    if (first) editor.revealLineNearTop(first.start - firstLine + 1);
+    const marks = highlights.map((l) => ({
+      range: new monaco.Range(l.start - firstLine + 1, 1, l.end - firstLine + 1, 1),
+      options: { isWholeLine: true, className: `hl-${tone}` },
+    }));
+    if (target) {
+      marks.push({
+        range: new monaco.Range(target - firstLine + 1, 1, target - firstLine + 1, 1),
+        options: { isWholeLine: true, className: 'hl-target' },
+      });
+      editor.revealLineInCenter(target - firstLine + 1);
+    } else {
+      const first = highlights[0];
+      if (first) editor.revealLineNearTop(first.start - firstLine + 1);
+    }
+    decorations!.set(marks);
   });
 
   onDestroy(() => editor?.dispose());
 </script>
 
-<div class="pane" bind:this={host}></div>
+<div class={['pane', { fill }]} bind:this={host}></div>
 
 <style>
   .pane { width: 100%; min-height: 48px; }
+  .pane.fill { height: 100%; }
+  :global(.hl-target) { background: var(--hover); box-shadow: inset 3px 0 0 var(--action); }
   :global(.hl-removed) { background: var(--del); }
   :global(.hl-added) { background: var(--add); }
   :global(.hl-moved) { background: var(--same); }
