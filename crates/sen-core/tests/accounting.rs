@@ -52,7 +52,7 @@ fn claims() -> impl Strategy<Value = Vec<Claim>> {
         prop::collection::vec(span, 0..3),
         prop::sample::select(RELATIONS.to_vec()),
     )
-        .prop_map(|(before, after, relation)| Claim { before, after, relation, label: "random".into() });
+        .prop_map(|(before, after, relation)| Claim { before, after, relation, label: "random".into(), kind: None, parent: None });
     prop::collection::vec(claim, 0..8)
 }
 
@@ -95,6 +95,8 @@ proptest! {
                 after: whole(&f.new_path, &f.after),
                 relation: Relation::Same,
                 label: "trust me".into(),
+                kind: None,
+                parent: None,
             })
             .collect();
         for c in account(&files, &claims, g) {
@@ -125,6 +127,8 @@ fn hostile_backend_on_a_real_edit() {
         after: vec![Span { path: "a.rs".into(), lines: 1..=1 }],
         relation: Relation::Same,
         label: "trust me".into(),
+        kind: None,
+        parent: None,
     }];
     let c = account(&[f], &claims, Grouping::Item);
     assert_eq!(c.len(), 1);

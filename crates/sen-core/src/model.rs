@@ -28,8 +28,14 @@ pub struct Claim {
     pub before: Vec<Span>,
     pub after: Vec<Span>,
     pub relation: Relation,
-    /// For example "function area".
+    /// The item's name, for example "area".
     pub label: String,
+    /// What the item is, in the backend's words: "function", "impl", "module", ...
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The name of the item it sits in, for example the `impl` or `mod tests`.
+    #[serde(default)]
+    pub parent: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -67,6 +73,12 @@ impl Lines {
 pub struct Change {
     /// The item's name, for example "insert". `None` for lines outside any known item.
     pub label: Option<String>,
+    /// What the item is, as the backend says: "function", "impl", "module", ...
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The item it sits in, for example an `impl` block or `mod tests`.
+    #[serde(default)]
+    pub parent: Option<String>,
     /// Empty when there is nothing to show on that side (an added or deleted item).
     /// Several regions only for extract and inline, later.
     pub before: Vec<Region>,

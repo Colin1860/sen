@@ -31,14 +31,38 @@ function mainRegion(c: Change): Region | undefined {
   return c.after.find((r) => r.changed.length) ?? c.before.find((r) => r.changed.length) ?? c.after[0] ?? c.before[0];
 }
 
+// Rust keywords for the kinds sem-core reports; other kinds show the bare name.
+const KIND_WORD: Record<string, string> = {
+  function: 'fn', method: 'fn', impl: 'impl', module: 'mod', struct: 'struct', enum: 'enum',
+  trait: 'trait', const: 'const', static: 'static', type: 'type', type_alias: 'type', macro: 'macro', union: 'union',
+  class: 'class',
+};
+
+/** The item's name with what it is: "fn rotate", "impl Vector<In, Time>", "[[bench]] #1". */
 export function name(c: Change): string {
-  if (c.label) return c.label;
-  const r = mainRegion(c);
-  return r ? `${fileName(r.path)}, outside items` : 'outside items';
+  if (!c.label) {
+    const r = mainRegion(c);
+    return r ? `${fileName(r.path)}, outside items` : 'outside items';
+  }
+  const table = c.kind === 'array_table' && c.label.match(/^(.*)\/(\d+)$/);
+  if (table) return `[[${table[1]}]] #${Number(table[2]) + 1}`;
+  const word = c.kind ? KIND_WORD[c.kind] : undefined;
+  return word ? `${word} ${c.label}` : c.label;
+}
+
+/** Where the item sits, "in tests::length_vectors", or null at the top level. */
+export function context(c: Change): string | null {
+  if (!c.parent) return null;
+  return `in ${c.parent.split('::').slice(-2).join('::')}`;
 }
 
 /** The small line under a change in the sidebar. */
 export function subtitle(c: Change): string {
+  const where = context(c);
+  return where ? `${where} · ${place(c)}` : place(c);
+}
+
+function place(c: Change): string {
   const v = c.verdict;
   const from = c.before[0]?.path;
   const to = c.after[0]?.path;

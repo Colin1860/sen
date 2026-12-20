@@ -70,7 +70,7 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
         }
         taken.extend(lines.iter().cloned());
         let verdict = Verdict::Unexplained { claimed: None };
-        let label = Some(name.to_owned());
+        let label = Some(Label { name: name.to_owned(), kind: Some("lock file".into()), parent: None });
         drafts.push(Draft { lines, frames: index.whole_files(pair), verdict, label, keep_whole: true });
     }
 
@@ -95,7 +95,11 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
             continue;
         }
         taken.extend(lines.iter().cloned());
-        let label = (!claim.label.is_empty()).then(|| claim.label.clone());
+        let label = (!claim.label.is_empty()).then(|| Label {
+            name: claim.label.clone(),
+            kind: claim.kind.clone(),
+            parent: claim.parent.clone(),
+        });
         drafts.push(Draft { lines, frames: (claim.before.clone(), claim.after.clone()), verdict, label, keep_whole: false });
     }
 
@@ -125,13 +129,21 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
     changes
 }
 
+/// Name, kind and parent of the item a change belongs to.
+#[derive(Clone)]
+struct Label {
+    name: String,
+    kind: Option<String>,
+    parent: Option<String>,
+}
+
 /// A change before its regions are built: its lines, and the items they are shown in.
 struct Draft {
     lines: BTreeSet<LineKey>,
     /// Items per side (before, after). Lines go to the first item that contains them.
     frames: (Vec<Span>, Vec<Span>),
     verdict: Verdict,
-    label: Option<String>,
+    label: Option<Label>,
     /// Never split per hunk (lock files).
     keep_whole: bool,
 }
@@ -166,7 +178,9 @@ impl Draft {
         Change {
             before: side(Side::Before, &self.frames.0),
             after: side(Side::After, &self.frames.1),
-            label: self.label,
+            kind: self.label.as_ref().and_then(|l| l.kind.clone()),
+            parent: self.label.as_ref().and_then(|l| l.parent.clone()),
+            label: self.label.map(|l| l.name),
             verdict: self.verdict,
         }
     }
@@ -453,7 +467,7 @@ mod tests {
     }
 
     fn claim(before: Vec<Span>, after: Vec<Span>, relation: Relation) -> Claim {
-        Claim { before, after, relation, label: "x".into() }
+        Claim { before, after, relation, label: "x".into(), kind: None, parent: None }
     }
 
     #[test]

@@ -18,7 +18,16 @@ export type Verdict =
   | { kind: 'Reordered'; evidence: Evidence; caveats: Caveat[] }
   | { kind: 'Renamed'; renames: Rename[]; caveats: Caveat[] }
   | { kind: 'Cosmetic'; evidence: Evidence; caveats: Caveat[] };
-export type Change = { label: string | null; before: Region[]; after: Region[]; verdict: Verdict };
+export type Change = {
+  label: string | null;
+  /** The backend's word for the item: "function", "impl", "module", "heading", ... */
+  kind: string | null;
+  /** The item it sits in, `::`-separated: "tests::length_vectors". */
+  parent: string | null;
+  before: Region[];
+  after: Region[];
+  verdict: Verdict;
+};
 export type MergeRequest = {
   iid: number;
   title: string;

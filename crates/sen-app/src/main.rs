@@ -136,7 +136,12 @@ fn print_summary(r: &Report) {
     println!("{}..{}: {} files, {} changes", &r.base[..12], &r.head[..12], r.files.len(), r.changes.len());
     for c in &r.changes {
         let at = c.after.iter().chain(&c.before).find(|r| !r.changed.is_empty()).expect("changed lines");
-        let label = c.label.as_deref().unwrap_or("(outside items)");
+        let label = match (&c.label, &c.kind, &c.parent) {
+            (None, ..) => "(outside items)".to_owned(),
+            (Some(l), Some(k), Some(p)) => format!("{k} {l} in {p}"),
+            (Some(l), Some(k), None) => format!("{k} {l}"),
+            (Some(l), None, _) => l.clone(),
+        };
         println!(
             "  {:<12} {label} at {}:{} ({} lines)",
             c.verdict.name(),

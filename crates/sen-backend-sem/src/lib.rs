@@ -68,7 +68,14 @@ fn claim(c: &SemanticChange, files: &[FilePair]) -> Claim {
         ChangeType::Renamed => (old(), new(), Relation::Renamed),
         ChangeType::Reordered => (old(), new(), Relation::Reordered),
     };
-    Claim { before, after, relation, label: c.entity_name.clone() }
+    Claim {
+        before,
+        after,
+        relation,
+        label: c.entity_name.clone(),
+        kind: Some(c.entity_type.clone()),
+        parent: c.parent_name.clone(),
+    }
 }
 
 /// For Rust, the first line of an item including the attributes and comments directly above
