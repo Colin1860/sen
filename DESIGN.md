@@ -144,7 +144,7 @@ What sen shows with it, per change that needs reading:
 **Hotspots: two different things.**
 
 - sem-core's `hotspot.rs` means *churn*: how often an item changed in git history and by how many people. Cheap, and it fits as a fact: "changed in 14 of the last 200 commits, by 5 people".
-- A *hot path* at runtime (what runs most, or most expensively) is not in sem-core. Statically, the closest thing is reach from entry points the user names (for example the real-time functions of milestone 6). Real numbers need a profile, which belongs with the runtime passes in "Later".
+- A *hot path* at runtime (what runs most, or most expensively) is what matters most here, but it is not in sem-core. Statically, the closest thing is reach from entry points the user names (for example the real-time functions of milestone 6). Real numbers need a profile, which belongs with the runtime passes in "Later".
 
 **Open in VS Code** is the way out for deeper digging. Every code view has the button; it opens the current file and line.
 
@@ -538,7 +538,7 @@ If the sandbox cannot be started from outside, either run `sen` inside it and fo
 1. **Done.** `sen --range A..B --json` on a local repo: list changed files, mark all lines `Unexplained`. `A...B` compares the merge base with B. Binary files and submodules are listed as skipped.
 2. **Done.** Accounting, `Backend` trait, `sem-core` adapter with pooled entities, and the Rust check. Report moved, cosmetic, renamed and unexplained lines. Also `--group item|hunk` and `--backend sem|none`.
 3. **Done.** Minimal web UI: grouped changes, each as a whole item before/after, plus browsing and searching any file at both versions. Add `sen <MR url>` and the "Open in VS Code" button. All three themes, the picker and quiet mode are in.
-4. Notes and reviewed marks, with re-anchoring, and go to definition / callers by name. Callers and reach come from sem-core's `EntityGraph` where it resolves them (see "Impact"), by name otherwise. **This is the version to use on real MRs.**
+4. Notes and reviewed marks, with re-anchoring, and go to definition / callers by name. Callers and reach come from sem-core's `EntityGraph` where it resolves them (see "Impact"), by name otherwise. Also the review history and dashboard, and churn per item as a fact. **This is the version to use on real MRs.**
 5. Effects engine, for one crate on the host target, with before/after. Locks step 1 first, then system calls, panics and allocations on the same call graph.
 6. Locks steps 2 and 3: work done under a lock, then lock order. Add the list of real-time functions, and the target that ships.
 7. Assembly panel. Reuses the build and caching from milestone 5.
