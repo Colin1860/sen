@@ -58,9 +58,10 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
     let mut taken: BTreeSet<LineKey> = BTreeSet::new();
     let mut drafts = Vec::new();
 
-    // Lock files: one change each, shown whole, whatever the backend says about them.
+    // Lock files and changelogs: one change each, shown whole, whatever the backend says
+    // about them.
     for (pair, f) in files.iter().enumerate() {
-        let Some(name) = [&f.new_path, &f.old_path].into_iter().flatten().find_map(|p| lock_file_name(p)) else {
+        let Some((name, kind)) = [&f.new_path, &f.old_path].into_iter().flatten().find_map(|p| whole_file_kind(p)) else {
             continue;
         };
         let lines: BTreeSet<LineKey> =
@@ -70,7 +71,7 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
         }
         taken.extend(lines.iter().cloned());
         let verdict = Verdict::Unexplained { claimed: None };
-        let label = Some(Label { name: name.to_owned(), kind: Some("lock file".into()), parent: None });
+        let label = Some(Label { name: name.to_owned(), kind: Some(kind.into()), parent: None });
         drafts.push(Draft { lines, frames: index.whole_files(pair), verdict, label, keep_whole: true });
     }
 
@@ -202,7 +203,7 @@ struct Draft {
     frames: (Vec<Span>, Vec<Span>),
     verdict: Verdict,
     label: Option<Label>,
-    /// Never split per hunk (lock files).
+    /// Never split per hunk (lock files, changelogs).
     keep_whole: bool,
 }
 
@@ -519,9 +520,20 @@ const LOCK_FILES: &[&str] = &[
     "yarn.lock", "pnpm-lock.yaml", "Gemfile.lock", "composer.lock", "go.sum",
 ];
 
-fn lock_file_name(p: &Path) -> Option<&str> {
+/// Changelogs, by file name in any case: `CHANGELOG.md`, `NEWS`. Only prose files, so a
+/// `changes.rs` stays code.
+const CHANGELOGS: &[&str] = &["changelog", "changes", "history", "news", "releases", "release_notes", "release-notes"];
+const PROSE: &[&str] = &["", "md", "markdown", "rst", "txt", "adoc", "org"];
+
+/// Files that make one change of their own, whole: their name and the kind of change.
+pub fn whole_file_kind(p: &Path) -> Option<(&str, &'static str)> {
     let name = p.file_name()?.to_str()?;
-    LOCK_FILES.contains(&name).then_some(name)
+    if LOCK_FILES.contains(&name) {
+        return Some((name, "lock file"));
+    }
+    let (stem, ext) = name.split_once('.').unwrap_or((name, ""));
+    let prose = PROSE.contains(&ext.to_ascii_lowercase().as_str());
+    (prose && CHANGELOGS.contains(&stem.to_ascii_lowercase().as_str())).then_some((name, "changelog"))
 }
 
 /// What needs reading first, then by kind, then by position.
@@ -714,6 +726,26 @@ mod tests {
         assert_eq!(c[0].label.as_deref(), Some("Cargo.lock"));
         assert_eq!(c[0].verdict, Verdict::Unexplained { claimed: None });
         assert_eq!(c[0].after[0].item, Lines { start: 1, end: 5 });
+    }
+
+    #[test]
+    fn changelog_is_one_change() {
+        let before = "# Changelog\n\n## [0.2.0]\n- b\n\n## [0.1.0]\n- a\n";
+        let after = "# Changelog\n\n## [0.3.0]\n- c\n\n## [0.2.0]\n- b, fixed\n\n## [0.1.0]\n- a\n";
+        let f = pair(Some("CHANGELOG.md"), Some("CHANGELOG.md"), Some(before), Some(after));
+        let claims = [
+            claim(vec![span("CHANGELOG.md", 3..=4)], vec![span("CHANGELOG.md", 6..=7)], Relation::Edited),
+            claim(vec![], vec![span("CHANGELOG.md", 3..=4)], Relation::Added),
+        ];
+        let c = account(&[f], &claims, Grouping::Item);
+        assert_eq!(c.len(), 1);
+        assert_eq!((c[0].label.as_deref(), c[0].kind.as_deref()), (Some("CHANGELOG.md"), Some("changelog")));
+        for name in ["NEWS", "docs/changes.rst", "History.txt", "RELEASE_NOTES.md"] {
+            assert_eq!(whole_file_kind(Path::new(name)).map(|k| k.1), Some("changelog"), "{name}");
+        }
+        for name in ["src/changes.rs", "history.py", "news.yaml"] {
+            assert_eq!(whole_file_kind(Path::new(name)), None, "{name}");
+        }
     }
 
     #[test]

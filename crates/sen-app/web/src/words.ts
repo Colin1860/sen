@@ -1,9 +1,10 @@
 // How changes are described. Facts stay plain; whimsy lives elsewhere.
 import type { Caveat, Change, Churn, Evidence, How, Region } from './api';
 
-export type Group = 'reading' | 'moved' | 'looks';
+export type Group = 'changelog' | 'reading' | 'moved' | 'looks';
 
 export function groupOf(c: Change): Group {
+  if (c.kind === 'changelog') return 'changelog';
   switch (c.verdict.kind) {
     case 'Unexplained':
     case 'MovedEdited':
@@ -17,6 +18,7 @@ export function groupOf(c: Change): Group {
 }
 
 export const groupTitles: Record<Group, string> = {
+  changelog: 'Changelog',
   reading: 'Needs reading',
   moved: 'Moved',
   looks: 'Only looks different',
@@ -131,6 +133,10 @@ export function facts(c: Change): Fact[] {
   const out: Fact[] = [];
   switch (v.kind) {
     case 'Unexplained':
+      if (c.kind === 'changelog') {
+        out.push({ head: 'Changelog', text: 'What the change says it does. sen does not check it against the code.' });
+        break;
+      }
       if (importsOnly(c)) break;
       out.push({ head: 'Not checked', text: 'No check explains these lines.' });
       if (v.claimed) out.push({ head: 'Backend guess', text: `sem-core says: ${v.claimed.toLowerCase()}. Not verified.` });
