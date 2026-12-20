@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Change, Report } from './api';
   import { GROUPS } from './review';
-  import { fileName, groupOf, groupTitles, name, subtitle, type Group } from './words';
+  import { fileName, groupOf, groupTitles, lifecycle, name, subtitle, type Group } from './words';
 
   type Props = {
     report: Report;
@@ -22,8 +22,11 @@
       <h2>{groupTitles[g]}</h2>
       {#each inGroup(g) as [c, i] (i)}
         <button class={['item', { on: i === selected }]} onclick={() => onselect(i)}>
-          <span class="code">{name(c)}</span>
-          <small>{subtitle(c)}</small>
+          <span class={['code', { gone: lifecycle(c) === 'removed' }]}>{name(c)}</span>
+          <small>
+            {#if lifecycle(c)}<span class={['tag', lifecycle(c)]}>{lifecycle(c) === 'removed' ? 'Removed' : 'New'}</span>{/if}
+            {subtitle(c)}
+          </small>
           {#if read.has(i)}<span class="tick" aria-label="read">✓</span>{/if}
         </button>
       {/each}
@@ -48,6 +51,7 @@
   .item.on { background: var(--paper); }
   .item small { grid-column: 1; color: var(--sub); font-size: 13px; }
   .item .tick { grid-row: 1 / 3; grid-column: 2; align-self: center; color: var(--tick); font-weight: 700; }
+  .gone { text-decoration: line-through; text-decoration-thickness: 1.5px; }
   .skipped { margin: 4px 12px; }
   .skipped small { color: var(--sub); }
 </style>

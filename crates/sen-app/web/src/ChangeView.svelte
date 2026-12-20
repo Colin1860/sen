@@ -9,7 +9,7 @@
   import { notes } from './notes.svelte';
   import { crosses, sameCode } from './review';
   import type { Theme } from './themes';
-  import { churnFact, facts, fileName, headline, lineRange } from './words';
+  import { churnFact, facts, fileName, headline, lifecycle, lineRange } from './words';
 
   type Props = {
     report: Report;
@@ -56,7 +56,10 @@
 <main>
   <div class="top">
     <div>
-      <h2 class="headline">{heading[0]}</h2>
+      <h2 class="headline">
+        {heading[0]}
+        {#if lifecycle(p.change)}<span class={['tag', 'big', lifecycle(p.change)]}>{lifecycle(p.change) === 'removed' ? 'Removed' : 'New'}</span>{/if}
+      </h2>
       <p class="sub">{heading[1]}</p>
     </div>
     <button class="btn-action" onclick={p.ontoggleread}>{p.read ? 'Mark as unread' : 'Mark as read'}</button>

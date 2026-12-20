@@ -58,6 +58,14 @@ export function context(c: Change): string | null {
   return `in ${c.parent.split('::').slice(-2).join('::')}`;
 }
 
+/** Whether a change takes an item away or adds one, for a tag that stands out. */
+export function lifecycle(c: Change): 'removed' | 'new' | null {
+  if (c.verdict.kind !== 'Unexplained' || c.kind === 'changelog' || c.kind === 'lock file') return null;
+  if (!c.after.some((r) => r.changed.length)) return 'removed';
+  if (!c.before.some((r) => r.changed.length)) return 'new';
+  return null;
+}
+
 /** The small line under a change in the sidebar. */
 export function subtitle(c: Change): string {
   const where = context(c);
@@ -84,8 +92,8 @@ function place(c: Change): string {
       const n = changedCount(c.before) + changedCount(c.after);
       const file = fileName(mainRegion(c)?.path ?? '');
       if (importsOnly(c)) return `${file}, imports only`;
-      if (!c.after.some((r) => r.changed.length)) return `${file}, removed`;
-      if (!c.before.some((r) => r.changed.length)) return `${file}, new, ${n} lines`;
+      if (!c.after.some((r) => r.changed.length)) return file;
+      if (!c.before.some((r) => r.changed.length)) return `${file}, ${n} lines`;
       return `${file}, ${n} lines`;
     }
   }
@@ -111,6 +119,8 @@ export function headline(c: Change): [string, string] {
     case 'Cosmetic':
       return [`${n}: formatting only`, 'Only whitespace, line breaks, trailing commas or comments differ.'];
     case 'Unexplained':
+      // The Removed / New tag next to the heading says the rest.
+      if (lifecycle(c)) return [n, 'Needs reading.'];
       if (!c.after.some((r) => r.changed.length)) return [`${n} removed`, 'Needs reading.'];
       if (!c.before.some((r) => r.changed.length)) return [`${n} added`, 'Needs reading.'];
       return [`${n} changed`, 'Needs reading.'];
