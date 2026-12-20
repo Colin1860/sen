@@ -386,18 +386,20 @@
     background: var(--sky);
     display: flex;
     align-items: center;
-    gap: 24px;
+    gap: 16px;
     padding: 0 28px;
   }
   .art { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
   .art :global(svg) { position: absolute; inset: 0; width: 100%; height: 100%; }
   .sky > :not(.art) { position: relative; }
-  .title { flex: 1; min-width: 0; }
+  .title { flex: 1 0 180px; min-width: 0; }
   h1 { font-size: 18px; margin: 0; color: var(--ht); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title p { margin: 2px 0 0; font-size: 14px; color: var(--hs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title a { color: inherit; }
   .title code { font-size: 12.5px; }
-  .lanterns { display: flex; align-items: flex-start; height: 50px; }
+  /* On narrow windows the lantern row is clipped rather than the title or the buttons. */
+  .lanterns { display: flex; align-items: flex-start; height: 50px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+  .lantern { flex: none; }
   .lantern { padding: 0; border: 0; background: none; width: 40px; height: 50px; }
   .bar { width: 200px; height: 10px; border-radius: 5px; background: var(--paper); overflow: hidden; }
   .bar div { height: 100%; background: #ffc44d; }

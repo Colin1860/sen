@@ -24,3 +24,7 @@ code, .code { font-family: var(--font-code); }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* The meadow's little plane drifts up and down, slowly. Off with reduced motion (above). */
+@keyframes plane-bob { 50% { transform: translateY(-4px) rotate(-3deg); } }
+.plane-bob { animation: plane-bob 6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
