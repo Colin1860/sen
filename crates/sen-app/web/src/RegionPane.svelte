@@ -1,0 +1,39 @@
+<script lang="ts">
+  import CodePane from './CodePane.svelte';
+  import { file, type Region, type Rev } from './api';
+
+  type Props = { region: Region; rev: Rev; caption: string; tone: 'removed' | 'added' | 'moved'; wholeFile: boolean };
+  let { region, rev, caption, tone, wholeFile }: Props = $props();
+
+  let text = $state<string | null | undefined>(undefined);
+  $effect(() => {
+    text = undefined;
+    file(rev, region.path).then((t) => (text = t));
+  });
+
+  const view = $derived.by(() => {
+    if (text == null) return null;
+    const lines = text.split(/(?<=\n)/);
+    const [start, end] = wholeFile ? [1, lines.length] : [region.item.start, region.item.end];
+    return { text: lines.slice(start - 1, end).join('').replace(/\n$/, ''), firstLine: start };
+  });
+</script>
+
+<section class="region">
+  <header>{caption}</header>
+  {#if text === undefined}
+    <p class="note">Loading…</p>
+  {:else if view === null}
+    <p class="note">This file does not exist at {rev}.</p>
+  {:else}
+    {#key `${region.path}:${view.firstLine}:${wholeFile}`}
+      <CodePane path={region.path} text={view.text} firstLine={view.firstLine} highlights={region.changed} {tone} />
+    {/key}
+  {/if}
+</section>
+
+<style>
+  .region { background: var(--code); border-radius: 14px; overflow: hidden; min-width: 0; }
+  header { padding: 12px 16px; border-bottom: 1px solid var(--line); font-weight: 700; font-size: 14px; }
+  .note { padding: 16px; margin: 0; color: var(--ink-soft); }
+</style>

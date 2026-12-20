@@ -1,0 +1,34 @@
+/* A theme is only data: colour tokens (here), pictures and a closing line. Layout and the
+   meaning of diff colours never depend on it. This is "Train over the sea", the default. */
+:root {
+  --sky: #a9d6ea;
+  --ground: #f0f8fa;
+  --code: #ffffff;
+  --ink: #14344c;
+  --ink-soft: #3d5a70;
+  --action: #b8432f;
+  --line: #d3e4ec;
+  --selected: #ffffff;
+
+  /* Diff colours: background tints, text stays --ink (contrast >= 4.5:1). */
+  --diff-removed: #fadcd3;
+  --diff-added: #fdeab8;
+  --diff-moved: #e3f2e6;
+  --diff-plain: transparent;
+
+  --font-ui: 'Zen Maru Gothic', system-ui, sans-serif;
+  --font-code: 'M PLUS 1 Code', ui-monospace, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--ground);
+  color: var(--ink);
+  font: 15px/1.45 var(--font-ui);
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+code, .code { font-family: var(--font-code); }
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}

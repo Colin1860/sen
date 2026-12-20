@@ -1,0 +1,64 @@
+// Types mirror the JSON from `sen --json` and the server's /api routes.
+
+export type Lines = { start: number; end: number };
+export type Region = { path: string; item: Lines; changed: Lines[] };
+export type Relation =
+  | 'Same' | 'Moved' | 'Renamed' | 'Reordered' | 'Edited' | 'Extracted' | 'Inlined' | 'Added' | 'Deleted';
+export type Evidence = 'SameText' | 'SameTokens' | 'SameAst' | 'SameValue' | 'SameDerivation';
+export type ImportChange = { name: string; before: string | null; after: string | null };
+export type Caveat =
+  | { ImportsChanged: ImportChange[] }
+  | 'GlobImportsChanged' | 'RelativePathsMoved' | 'ImportsUnknown'
+  | 'AttributesChanged' | 'VisibilityChanged' | 'InsideMacro' | 'OrderMatters';
+export type Rename = { before: string; after: string };
+export type Verdict =
+  | { kind: 'Unexplained'; claimed: Relation | null }
+  | { kind: 'MovedEdited' }
+  | { kind: 'Moved'; evidence: Evidence; caveats: Caveat[] }
+  | { kind: 'Reordered'; evidence: Evidence; caveats: Caveat[] }
+  | { kind: 'Renamed'; renames: Rename[]; caveats: Caveat[] }
+  | { kind: 'Cosmetic'; evidence: Evidence; caveats: Caveat[] };
+export type Change = { label: string | null; before: Region[]; after: Region[]; verdict: Verdict };
+export type Report = {
+  title: string;
+  base: string;
+  head: string;
+  backend: string | null;
+  skipped: { path: string; reason: string }[];
+  changes: Change[];
+};
+export type Rev = 'base' | 'head';
+export type GrepHit = { path: string; line: number; text: string };
+
+// The per-run token comes in the URL fragment, which the browser never sends to a server.
+const token = new URLSearchParams(location.hash.slice(1)).get('t') ?? '';
+
+async function get(path: string, params: Record<string, string> = {}): Promise<Response> {
+  const q = new URLSearchParams(params).toString();
+  const res = await fetch(`./api/${path}${q ? `?${q}` : ''}`, { headers: { 'x-sen-token': token } });
+  if (!res.ok && res.status !== 404) throw new Error(`${path}: ${res.status} ${await res.text()}`);
+  return res;
+}
+
+export async function report(): Promise<Report> {
+  return (await get('report')).json();
+}
+
+const files = new Map<string, Promise<string | null>>();
+
+/** A file's text at base or head; `null` if it does not exist there. Cached. */
+export function file(rev: Rev, path: string): Promise<string | null> {
+  const key = `${rev}:${path}`;
+  if (!files.has(key)) {
+    files.set(key, get('file', { rev, path }).then((r) => (r.status === 404 ? null : r.text())));
+  }
+  return files.get(key)!;
+}
+
+export async function fileList(rev: Rev): Promise<string[]> {
+  return (await get('files', { rev })).json();
+}
+
+export async function search(rev: Rev, q: string): Promise<{ hits: GrepHit[]; truncated: boolean }> {
+  return (await get('search', { rev, q })).json();
+}

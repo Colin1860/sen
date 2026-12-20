@@ -1,0 +1,147 @@
+// How changes are described. Facts stay plain; whimsy lives elsewhere.
+import type { Caveat, Change, Evidence, Region } from './api';
+
+export type Group = 'reading' | 'moved' | 'looks';
+
+export function groupOf(c: Change): Group {
+  switch (c.verdict.kind) {
+    case 'Unexplained':
+    case 'MovedEdited':
+      return 'reading';
+    case 'Moved':
+    case 'Reordered':
+      return 'moved';
+    default:
+      return 'looks';
+  }
+}
+
+export const groupTitles: Record<Group, string> = {
+  reading: 'Needs reading',
+  moved: 'Moved',
+  looks: 'Only looks different',
+};
+
+export const fileName = (p: string) => p.split('/').pop() ?? p;
+
+const changedCount = (rs: Region[]) =>
+  rs.flatMap((r) => r.changed).reduce((n, l) => n + l.end - l.start + 1, 0);
+
+function mainRegion(c: Change): Region | undefined {
+  return c.after.find((r) => r.changed.length) ?? c.before.find((r) => r.changed.length) ?? c.after[0] ?? c.before[0];
+}
+
+export function name(c: Change): string {
+  if (c.label) return c.label;
+  const r = mainRegion(c);
+  return r ? `${fileName(r.path)}, outside items` : 'outside items';
+}
+
+/** The small line under a change in the sidebar. */
+export function subtitle(c: Change): string {
+  const v = c.verdict;
+  const from = c.before[0]?.path;
+  const to = c.after[0]?.path;
+  switch (v.kind) {
+    case 'Moved':
+    case 'MovedEdited':
+      return from && to && from !== to ? `${fileName(from)} to ${fileName(to)}` : `within ${fileName(to ?? from ?? '')}`;
+    case 'Renamed': {
+      const own = v.renames.find((r) => r.after === c.label) ?? v.renames[0];
+      return own ? `renamed from ${own.before}` : 'renamed';
+    }
+    case 'Cosmetic':
+      return `${fileName(to ?? from ?? '')}, formatting`;
+    case 'Reordered':
+      return `${fileName(to ?? from ?? '')}, reordered`;
+    default: {
+      const n = changedCount(c.before) + changedCount(c.after);
+      const file = fileName(mainRegion(c)?.path ?? '');
+      if (!c.after.some((r) => r.changed.length)) return `${file}, removed`;
+      if (!c.before.some((r) => r.changed.length)) return `${file}, new, ${n} lines`;
+      return `${file}, ${n} lines`;
+    }
+  }
+}
+
+/** Heading and one line under it, for the change view. */
+export function headline(c: Change): [string, string] {
+  const v = c.verdict;
+  const n = name(c);
+  const to = fileName(c.after[0]?.path ?? '');
+  switch (v.kind) {
+    case 'Moved':
+      return [
+        c.before[0]?.path !== c.after[0]?.path ? `${n} moved to ${to}` : `${n} moved`,
+        v.evidence === 'SameText' ? 'Every line has the same text.' : 'Same code; only formatting differs.',
+      ];
+    case 'Reordered':
+      return [`${n} reordered`, 'Same code in another order.'];
+    case 'MovedEdited':
+      return [`${n} moved and changed`, 'The move hides an edit. Read the changed lines.'];
+    case 'Renamed':
+      return [`${n}: renamed`, 'Same code apart from the names below.'];
+    case 'Cosmetic':
+      return [`${n}: formatting only`, 'Only whitespace, line breaks, trailing commas or comments differ.'];
+    case 'Unexplained':
+      if (!c.after.some((r) => r.changed.length)) return [`${n} removed`, 'Needs reading.'];
+      if (!c.before.some((r) => r.changed.length)) return [`${n} added`, 'Needs reading.'];
+      return [`${n} changed`, 'Needs reading.'];
+  }
+}
+
+const evidenceWords: Record<Evidence, string> = {
+  SameText: 'Every line matches the old version.',
+  SameTokens: 'The code is the same token for token; comments and layout may differ.',
+  SameAst: 'The syntax tree is the same.',
+  SameValue: 'The parsed value is the same.',
+  SameDerivation: 'It builds the same derivation.',
+};
+
+export type Fact = { head: string; text: string };
+
+/** "What to know": how the verdict was reached, and what to check. */
+export function facts(c: Change): Fact[] {
+  const v = c.verdict;
+  const out: Fact[] = [];
+  switch (v.kind) {
+    case 'Unexplained':
+      out.push({ head: 'Not checked', text: 'No check explains these lines.' });
+      if (v.claimed) out.push({ head: 'Backend guess', text: `sem-core says: ${v.claimed.toLowerCase()}. Not verified.` });
+      break;
+    case 'MovedEdited':
+      out.push({ head: 'Moved', text: 'The code also changed on the way. Read it like a new edit.' });
+      break;
+    case 'Renamed':
+      for (const r of v.renames) out.push({ head: 'Renamed', text: `${r.before} is now ${r.after}.` });
+      break;
+    default:
+      out.push({ head: v.evidence === 'SameText' ? 'Same text' : 'Same code', text: evidenceWords[v.evidence] });
+  }
+  if ('caveats' in v) for (const k of v.caveats) out.push(...caveatFacts(k));
+  return out;
+}
+
+function caveatFacts(k: Caveat): Fact[] {
+  if (typeof k === 'object') {
+    return k.ImportsChanged.map((i) => ({
+      head: 'Check this',
+      text:
+        i.after && i.before
+          ? `${i.name} now comes from ${i.after}. It was ${i.before} before.`
+          : i.after
+            ? `${i.name} is now imported from ${i.after}. It was not imported before.`
+            : `${i.name} is no longer imported here. It was ${i.before} before.`,
+    }));
+  }
+  const words: Record<string, string> = {
+    GlobImportsChanged: 'The * imports differ between the old and new place.',
+    RelativePathsMoved: 'It uses self:: or super::, which now point to another module.',
+    ImportsUnknown: 'Imports could not be compared: a file did not parse.',
+    AttributesChanged: 'Attributes around it changed.',
+    VisibilityChanged: 'Its visibility changed.',
+    InsideMacro: 'A renamed name is used inside a macro, which may treat it differently.',
+    OrderMatters: 'Order matters here.',
+  };
+  return [{ head: 'Check this', text: words[k] ?? k }];
+}

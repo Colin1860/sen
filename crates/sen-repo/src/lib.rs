@@ -37,6 +37,21 @@ impl Entry {
     }
 }
 
+/// Result of [`Repo::grep_at`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grep {
+    pub hits: Vec<GrepHit>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrepHit {
+    pub path: PathBuf,
+    /// 1-based.
+    pub line: usize,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Added,
@@ -119,6 +134,54 @@ impl Repo {
         let status = child.wait()?;
         ensure!(status.success(), "git cat-file failed: {status}");
         Ok(blobs)
+    }
+
+    /// A file's content at a commit. `None` if the path does not exist there or is not a file.
+    pub fn file_at(&self, commit: &Oid, path: &Path) -> Result<Option<Vec<u8>>> {
+        let path = path.to_str().ok_or_eyre("path is not UTF-8")?;
+        let spec = format!("{commit}:{path}");
+        let kind = self.command(&["cat-file", "-t", "--end-of-options", &spec]).output().wrap_err("running git")?;
+        if !kind.status.success() || kind.stdout.trim_ascii() != b"blob" {
+            return Ok(None);
+        }
+        Ok(Some(self.git(&["cat-file", "blob", "--end-of-options", &spec])?))
+    }
+
+    /// All file paths at a commit, sorted.
+    pub fn files_at(&self, commit: &Oid) -> Result<Vec<PathBuf>> {
+        let out = self.git(&["ls-tree", "-r", "-z", "--name-only", "--end-of-options", commit])?;
+        let mut paths: Vec<PathBuf> = out.split(|&b| b == 0).filter(|p| !p.is_empty()).map(path_from_bytes).collect();
+        paths.sort();
+        Ok(paths)
+    }
+
+    /// Lines containing `needle` (fixed string, case-insensitive) in text files at a commit.
+    /// At most `limit` hits; `truncated` tells whether there were more.
+    pub fn grep_at(&self, commit: &Oid, needle: &str, limit: usize) -> Result<Grep> {
+        let out = self
+            .command(&["grep", "-n", "-z", "-I", "-F", "-i", "--no-color", "-e", needle, commit])
+            .output()
+            .wrap_err("running git grep")?;
+        // Exit code 1 means no match.
+        if !out.status.success() && out.status.code() != Some(1) {
+            bail!("git grep: {}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        let mut hits = Vec::new();
+        let mut truncated = false;
+        let prefix = format!("{commit}:");
+        for line in out.stdout.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+            if hits.len() == limit {
+                truncated = true;
+                break;
+            }
+            // <commit>:<path>\0<line>\0<text>
+            let mut parts = line.splitn(3, |&b| b == 0);
+            let (Some(path), Some(n), Some(text)) = (parts.next(), parts.next(), parts.next()) else { continue };
+            let path = path.strip_prefix(prefix.as_bytes()).unwrap_or(path);
+            let Some(n) = std::str::from_utf8(n).ok().and_then(|n| n.parse().ok()) else { continue };
+            hits.push(GrepHit { path: path_from_bytes(path), line: n, text: String::from_utf8_lossy(text).into_owned() });
+        }
+        Ok(Grep { hits, truncated })
     }
 
     fn command(&self, args: &[&str]) -> Command {

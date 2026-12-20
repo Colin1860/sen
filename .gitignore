@@ -1,3 +1,5 @@
 /target
 .DS_Store
 /docs/mockups/*.html
+/crates/sen-app/web/node_modules
+/crates/sen-app/web/dist

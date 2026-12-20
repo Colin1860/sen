@@ -59,3 +59,28 @@ fn rejects_option_like_revisions() {
     let repo = Repo::open(tmp.path()).unwrap();
     assert!(repo.resolve("--output=/tmp/x").is_err());
 }
+
+#[test]
+fn files_and_search_at_a_commit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    git(d, &["init", "-q"]);
+    std::fs::create_dir(d.join("src")).unwrap();
+    std::fs::write(d.join("src/a.rs"), "fn alpha() {}\nfn Beta() {}\n").unwrap();
+    std::fs::write(d.join("b.bin"), b"x\0alpha").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    let repo = Repo::open(d).unwrap();
+    let head = repo.resolve("HEAD").unwrap();
+
+    assert_eq!(repo.files_at(&head).unwrap(), [std::path::PathBuf::from("b.bin"), "src/a.rs".into()]);
+    assert_eq!(repo.file_at(&head, "src/a.rs".as_ref()).unwrap().unwrap(), b"fn alpha() {}\nfn Beta() {}\n");
+    assert_eq!(repo.file_at(&head, "src".as_ref()).unwrap(), None, "a directory is not a file");
+    assert_eq!(repo.file_at(&head, "nope".as_ref()).unwrap(), None);
+
+    let g = repo.grep_at(&head, "beta", 10).unwrap();
+    assert_eq!(g.hits.len(), 1, "binary files are skipped, case is ignored");
+    assert_eq!((g.hits[0].path.to_str().unwrap(), g.hits[0].line), ("src/a.rs", 2));
+    assert!(repo.grep_at(&head, "fn", 1).unwrap().truncated);
+    assert!(repo.grep_at(&head, "zzz", 10).unwrap().hits.is_empty());
+}

@@ -1,0 +1,269 @@
+//! The local review page: an embedded, prebuilt frontend and a small JSON API.
+//!
+//! Local does not mean safe by default:
+//! - bound to 127.0.0.1 only;
+//! - every request must name this server in its `Host` header (no DNS rebinding);
+//! - every API call must carry the per-run token, which the page gets from the URL fragment;
+//! - all assets are embedded, nothing is loaded from elsewhere (enforced by the CSP);
+//! - the API reads only the two commits under review.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use eyre::{Result, WrapErr as _};
+use rust_embed::RustEmbed;
+use sen_repo::{Oid, Repo};
+use serde::Deserialize;
+
+use crate::analysis::Report;
+
+#[derive(RustEmbed)]
+#[folder = "web/dist"]
+struct Assets;
+
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; \
+    object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+
+/// Most results a search returns.
+const SEARCH_LIMIT: usize = 500;
+
+struct App {
+    repo: Repo,
+    base: Oid,
+    head: Oid,
+    report: String,
+    token: String,
+    hosts: [String; 2],
+}
+
+pub fn serve(repo: Repo, report: Report, port: u16, open: bool) -> Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    rt.block_on(async move {
+        let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+            .await
+            .wrap_err("binding 127.0.0.1")?;
+        let port = listener.local_addr()?.port();
+        let token = random_token()?;
+        let app = Arc::new(App {
+            repo,
+            base: report.base.clone(),
+            head: report.head.clone(),
+            report: serde_json::to_string(&report)?,
+            token: token.clone(),
+            hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
+        });
+
+        let api = Router::new()
+            .route("/report", get(api_report))
+            .route("/file", get(api_file))
+            .route("/files", get(api_files))
+            .route("/search", get(api_search))
+            .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
+        let router = Router::new()
+            .nest("/api", api)
+            .fallback(get(asset))
+            .layer(middleware::from_fn_with_state(app.clone(), guard))
+            .with_state(app);
+
+        let url = format!("http://127.0.0.1:{port}/#t={token}");
+        println!("Review page: {url}");
+        println!("Stop with Ctrl-C.");
+        if open {
+            open_browser(&url);
+        }
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await?;
+        Ok(())
+    })
+}
+
+fn random_token() -> Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| eyre::eyre!("no randomness: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn open_browser(url: &str) {
+    let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    if let Err(e) = std::process::Command::new(cmd).arg(url).spawn() {
+        eprintln!("Could not open a browser ({e}); open the address above by hand.");
+    }
+}
+
+/// Every response: the Host must be this server, and security headers are set.
+async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+    if !app.hosts.iter().any(|h| h == host) {
+        return (StatusCode::FORBIDDEN, "unexpected Host header").into_response();
+    }
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    res
+}
+
+/// API calls: the per-run token, compared in constant time.
+async fn require_token(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    let given = req.headers().get("x-sen-token").map(|v| v.as_bytes()).unwrap_or(b"");
+    let want = app.token.as_bytes();
+    let same = given.len() == want.len() && given.iter().zip(want).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0;
+    if !same {
+        return (StatusCode::UNAUTHORIZED, "missing or wrong token").into_response();
+    }
+    let mut res = next.run(req).await;
+    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
+async fn asset(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    match Assets::get(path) {
+        Some(file) => {
+            let mime = mime_guess::from_path(path).first_or_octet_stream();
+            let mut headers = HeaderMap::new();
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_str(mime.as_ref()).expect("valid mime"));
+            (headers, Body::from(file.data.into_owned())).into_response()
+        }
+        None => (StatusCode::NOT_FOUND, "not found").into_response(),
+    }
+}
+
+async fn api_report(State(app): State<Arc<App>>) -> Response {
+    ([(header::CONTENT_TYPE, "application/json")], app.report.clone()).into_response()
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Rev {
+    Base,
+    Head,
+}
+
+impl App {
+    fn commit(&self, rev: Rev) -> &Oid {
+        match rev {
+            Rev::Base => &self.base,
+            Rev::Head => &self.head,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    rev: Rev,
+    path: PathBuf,
+}
+
+async fn api_file(State(app): State<Arc<App>>, Query(q): Query<FileQuery>) -> Response {
+    if !is_repo_relative(&q.path) {
+        return (StatusCode::BAD_REQUEST, "path must be relative to the repository").into_response();
+    }
+    let result = blocking(move || app.repo.file_at(app.commit(q.rev), &q.path)).await;
+    match result {
+        Ok(Some(bytes)) => match String::from_utf8(bytes) {
+            Ok(text) if !text.contains('\0') => {
+                ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response()
+            }
+            _ => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "binary file").into_response(),
+        },
+        Ok(None) => (StatusCode::NOT_FOUND, "no such file at that commit").into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct RevQuery {
+    rev: Rev,
+}
+
+async fn api_files(State(app): State<Arc<App>>, Query(q): Query<RevQuery>) -> Response {
+    match blocking(move || app.repo.files_at(app.commit(q.rev))).await {
+        Ok(paths) => {
+            let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+            axum::Json(paths).into_response()
+        }
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    rev: Rev,
+    q: String,
+}
+
+#[derive(serde::Serialize)]
+struct SearchResult {
+    hits: Vec<Hit>,
+    truncated: bool,
+}
+
+#[derive(serde::Serialize)]
+struct Hit {
+    path: String,
+    line: usize,
+    text: String,
+}
+
+async fn api_search(State(app): State<Arc<App>>, Query(q): Query<SearchQuery>) -> Response {
+    if q.q.is_empty() || q.q.len() > 200 {
+        return (StatusCode::BAD_REQUEST, "search text must be 1 to 200 bytes").into_response();
+    }
+    match blocking(move || app.repo.grep_at(app.commit(q.rev), &q.q, SEARCH_LIMIT)).await {
+        Ok(g) => axum::Json(SearchResult {
+            truncated: g.truncated,
+            hits: g
+                .hits
+                .into_iter()
+                .map(|h| Hit { path: h.path.to_string_lossy().into_owned(), line: h.line, text: h.text })
+                .collect(),
+        })
+        .into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Git runs as a child process; keep it off the async threads.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| eyre::eyre!("task failed: {e}"))?
+}
+
+fn internal(e: eyre::Report) -> Response {
+    eprintln!("error: {e:#}");
+    (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response()
+}
+
+/// A plain relative path inside the repository: no `..`, no root, no prefix.
+fn is_repo_relative(p: &Path) -> bool {
+    !p.as_os_str().is_empty() && p.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_plain_relative_paths() {
+        assert!(is_repo_relative(Path::new("src/main.rs")));
+        assert!(!is_repo_relative(Path::new("../secret")));
+        assert!(!is_repo_relative(Path::new("/etc/passwd")));
+        assert!(!is_repo_relative(Path::new("src/../x")));
+        assert!(!is_repo_relative(Path::new("")));
+    }
+}
