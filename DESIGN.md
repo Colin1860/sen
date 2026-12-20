@@ -2,7 +2,7 @@
 
 A personal, local review tool for GitLab merge requests. It shows what only moved, what only looks different and what really needs reading, keeps private review notes, and shows the assembly and heap allocations of selected Rust code. It only reads from GitLab.
 
-Status: design only, no code yet. "Verified" below means run on 2026-12-20 with tiny fixtures, using `sem-core` 0.30.1 and Rust 1.97 on x86_64 Linux. Re-check on upgrade.
+Status: milestones 1 and 2 are implemented (`sen --range A..B [--json]`); the rest is design. "Verified" below means run on 2026-12-20 with tiny fixtures, using `sem-core` 0.30.1 and Rust 1.97 on x86_64 Linux, unless it says otherwise. Re-check on upgrade. sem-core 0.30.1 also builds and passes the regression fixtures on aarch64 macOS.
 
 ## Goals
 
@@ -88,7 +88,7 @@ Token scopes: `read_api` and `read_repository`. Read the token from the environm
 - **Why not a VS Code extension:** it would bring navigation for free, but the moved-code view would be cramped and the "before" version second-class. The JSON API leaves room for one later.
 - **Code view:** Monaco, read-only, bundled with the binary. It brings highlighting, find, side-by-side diff and hooks for go to definition. Check each language: Nix highlighting probably has to be added.
 - **Why not a desktop app:** it adds packaging work and no needed feature. The same UI can be wrapped later.
-- **Workspace:** `core` (analysis, no I/O), `gitlab`, `store` (notes), `jiro` (effects and assembly), `app` (CLI and server, builds the `sen` binary). The UI only talks to `app` over a small JSON API.
+- **Workspace:** crates are prefixed `sen-`, because a crate called `core` clashes with Rust's own. Built: `sen-core` (model, accounting, checks; no I/O), `sen-repo` (local git through the `git` command), `sen-backend-sem` (the only crate that uses sem-core), `sen-app` (CLI and later the server; builds the `sen` binary). Planned: `sen-gitlab`, `sen-store` (notes), `jiro` (effects and assembly). The UI only talks to `sen-app` over a small JSON API.
 - **Local does not mean safe by default:** bind to loopback only, require a random per-run token, check the `Host` header, and load no assets from a CDN. MR content is untrusted: escape all of it.
 
 Layout: changes on the left, grouped by kind; before/after code in the middle; notes and assembly in a side panel.
@@ -346,29 +346,72 @@ pub enum Relation { Same, Moved, Renamed, Reordered, Edited, Extracted, Inlined,
 pub trait Backend {
     fn name(&self) -> &str;
     /// Sees all files at once: moves cross file boundaries.
-    fn analyze(&self, files: &[FilePair]) -> anyhow::Result<Vec<Claim>>;
+    fn analyze(&self, files: &[FilePair]) -> eyre::Result<Vec<Claim>>;
 }
 ```
 
-The core turns checked claims into:
+Errors use `eyre` throughout, not `anyhow`.
+
+The core turns checked claims into changes. A change is what the UI draws: per side, the whole item and the highlighted lines in it, plus one verdict.
 
 ```rust
 pub struct Change {
-    pub before: Vec<Span>,
-    pub after: Vec<Span>,
-    pub kind: Kind,
-    pub evidence: Evidence,
-    pub caveats: Vec<Caveat>,
+    pub label: Option<String>,   // "insert", "evict"; None = lines outside any item
+    pub before: Vec<Region>,     // empty = nothing to show on that side
+    pub after: Vec<Region>,      // several only for extract and inline, later
+    pub verdict: Verdict,
 }
 
-pub enum Kind { Cosmetic, Moved, MovedEdited, Renamed, Reordered, Extracted, Inlined, Unexplained }
+/// One side of a change: the whole item shown, and the changed lines in it.
+pub struct Region {
+    pub path: PathBuf,
+    pub item: Lines,          // the enclosing item, or the whole file
+    pub changed: Vec<Lines>,  // highlighted; each inside `item`; empty if only the other side changed
+}
 
-pub enum Evidence { SameText, SameTokens, SameAst, SameValue, SameDerivation, BackendOnly, None }
+pub struct Lines { pub start: usize, pub end: usize } // 1-based, inclusive
 
-pub enum Caveat { ImportsChanged, AttributesChanged, VisibilityChanged, InsideMacro, OrderMatters }
+pub enum Verdict {
+    // needs reading
+    Unexplained { claimed: Option<Relation> }, // the backend's unchecked guess, if any
+    MovedEdited,
+    // checked: no reading needed, caveats are shown
+    Moved     { evidence: Evidence, caveats: Vec<Caveat> },
+    Reordered { evidence: Evidence, caveats: Vec<Caveat> },
+    Renamed   { renames: Vec<Rename>, caveats: Vec<Caveat> },
+    Cosmetic  { evidence: Evidence, caveats: Vec<Caveat> },
+}
+
+pub enum Evidence { SameText, SameTokens, SameAst, SameValue, SameDerivation }
+
+pub enum Caveat {
+    ImportsChanged(Vec<ImportChange>), // name, imported path before, after
+    GlobImportsChanged,
+    RelativePathsMoved,                // uses self:: or super:: and changed module
+    ImportsUnknown,                    // a file did not parse
+    AttributesChanged, VisibilityChanged,
+    InsideMacro,                       // a renamed name occurs in a macro body or attribute
+    OrderMatters,
+}
 ```
 
-`BackendOnly` claims may label and group changes, but the lines still count as needing review. LLM notes live in a separate structure that refers to a `Change`.
+Only valid combinations can be built: there is no "cosmetic, backend only". In JSON the verdict is tagged: `{"kind": "Moved", "evidence": "SameText", "caveats": [...]}`. `Extracted` and `Inlined` verdicts come with milestone 10. LLM notes live in a separate structure that refers to a `Change`.
+
+### Accounting (implemented)
+
+1. **Changed lines** come from a histogram line diff (`imara-diff`, with git's indentation heuristic). Claims cannot add or remove any.
+2. **Each claim is checked.** It gets a verdict that needs no reading only if all of these hold, otherwise `Unexplained { claimed }` or `MovedEdited`:
+   - exactly one span per side, and the relation is `Same`, `Moved`, `Renamed`, `Reordered` or `Edited`;
+   - both sides have changed lines (pairing a deleted copy with one that stayed would hide a deletion);
+   - the language has a check (Rust only, until milestone 8);
+   - both spans parse as one whole item (a moved `}` line can change what a block contains);
+   - the check passes.
+3. **Lines go to the innermost checked claim** that covers them, so a method's own claim wins over its `impl` block's.
+4. **Leftover lines are grouped per hunk** and shown in the whole file. In Rust they are `Cosmetic` when they only change whitespace or plain comments: a whole hunk if applying it alone leaves the file's tokens unchanged, part of a hunk if every line lexes to nothing and is outside any literal.
+5. **Grouping:** one change per item by default; `--group hunk` splits each item's change along hunks (a move across files stays whole).
+6. **Order:** what needs reading first, then by verdict and position.
+
+The sem-core adapter extends Rust items upwards over the attributes, doc comments and comments directly above them, so a changed `#[cfg]` belongs to its item. It ignores the fallback plugin's 20-line `chunk` entities, which are not items.
 
 ## What sem-core 0.30.1 does (verified)
 
@@ -403,7 +446,7 @@ Other observations:
 
 | Language | Check | Notes |
 |---|---|---|
-| Rust | Same token stream, ignoring comments and trailing commas | Attributes count. Keep macro contents exact: commas can matter there. |
+| Rust | Same token stream, ignoring comments and trailing commas (implemented, `syn` + `proc-macro2`) | Attributes count, and doc comments too (they are `#[doc]` attributes). Attribute and macro contents are compared exactly: commas can matter there. A trailing comma is dropped only at the end of a group, before `>`, or at the end of a `where` clause; `f(a, {b})` vs `f(a {b})` stays different. **Renamed:** same tokens up to a one-to-one renaming of the item's own name and names bound inside it (patterns, parameters, generics, lifetimes, labels). Name-level, without resolution: patterns starting with a capital letter count as constants or variants, a rename onto a name already used (`n` to `len` next to `.len()`) is refused, and a binding that shadows an outer name used earlier in the item is not told apart from it. |
 | Python | Same `ast.dump` | Needs a `python3` that parses the code's syntax version. |
 | Nix | Same syntax tree, ignoring comments and whitespace outside strings | Opt-in: the same `.drv` path for a chosen target means the same build. Evaluation can run code from the MR, so never do it by default. |
 | YAML | Same parsed value | Mapping order ignored, list order kept. Handle anchors, multiple documents and GitLab's `!reference` tag. |
@@ -465,8 +508,8 @@ If the sandbox cannot be started from outside, either run `sen` inside it and fo
 
 ## Milestones
 
-1. `sen --range A..B --json` on a local repo: list changed files, mark all lines `Unexplained`.
-2. Accounting, `Backend` trait, `sem-core` adapter with pooled entities, and the Rust check. Report moved, cosmetic, renamed and unexplained lines.
+1. **Done.** `sen --range A..B --json` on a local repo: list changed files, mark all lines `Unexplained`. `A...B` compares the merge base with B. Binary files and submodules are listed as skipped.
+2. **Done.** Accounting, `Backend` trait, `sem-core` adapter with pooled entities, and the Rust check. Report moved, cosmetic, renamed and unexplained lines. Also `--group item|hunk` and `--backend sem|none`.
 3. Minimal web UI: grouped changes, each as a whole item before/after, plus browsing and searching any file at both versions. Add `sen <MR url>` and the "Open in VS Code" button. One theme, as tokens; the other two and the picker once this works.
 4. Notes and reviewed marks, with re-anchoring, and go to definition / callers by name. **This is the version to use on real MRs.**
 5. Effects engine, for one crate on the host target, with before/after. Locks step 1 first, then system calls, panics and allocations on the same call graph.
@@ -509,6 +552,13 @@ After milestone 4, use it on 5-10 real MRs and let the misses set the order of t
 - Does `cargo-show-asm` cover enough to be used as a library or subprocess, or only as a reference?
 - Which target and flags should the assembly view default to?
 
-## First prompt for Claude Code
+## Decisions taken during implementation
 
-> Read DESIGN.md. Implement milestones 1 and 2 with the property and hostile-backend tests. Keep line ranges of enclosing items in the JSON, since the UI will show whole items. Leave room for the web UI, navigation, notes and `jiro` crates, but do not build them yet. Show me the workspace layout before writing code.
+- MVP scope: milestones 1-4.
+- Git: run the `git` command (`diff --raw -z -M`, one `cat-file --batch` for all blobs), not `gix` or `git2`. Revisions that start with `-` are refused.
+- Line diff: `imara-diff`, histogram.
+- Rust check: `syn` + `proc-macro2`; a changed doc comment is not cosmetic.
+- Renames: only the item's own name and names bound inside it.
+- Grouping: per item by default, `--group hunk` to compare. May change after trying it on real MRs.
+- Server and UI (milestone 3): a lean local server that serves an embedded, prebuilt frontend and a small JSON API. Library and frontend stack still to be chosen.
+- Commits: one whenever there is something new to try in the binary.
