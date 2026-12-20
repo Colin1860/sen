@@ -15,8 +15,14 @@
     fill?: boolean;
     /** A file line to scroll to and mark, as when following a search hit. */
     target?: number;
+    /** File lines that carry a note. */
+    noted?: Lines[];
+    /** The selected file lines, or null when nothing is selected. */
+    onselect?: (lines: Lines | null) => void;
+    /** `n` pressed in the code: write a note on the selection. */
+    onnote?: () => void;
   };
-  let { path, text, firstLine, highlights, tone, fill = false, target }: Props = $props();
+  let { path, text, firstLine, highlights, tone, fill = false, target, noted = [], onselect, onnote }: Props = $props();
 
   let host: HTMLDivElement;
   let editor: monaco.editor.IStandaloneCodeEditor | undefined;
@@ -42,7 +48,16 @@
       overviewRulerLanes: 0,
       scrollbar: { alwaysConsumeMouseWheel: false },
       padding: { top: 8, bottom: 8 },
+      glyphMargin: noted.length > 0 || !!onnote,
     });
+    editor.onDidChangeCursorSelection((e) => {
+      const s = e.selection;
+      if (s.isEmpty()) return onselect?.(null);
+      // A selection ending at column 1 of a line does not take that line.
+      const endLine = s.endColumn === 1 && s.endLineNumber > s.startLineNumber ? s.endLineNumber - 1 : s.endLineNumber;
+      onselect?.({ start: s.startLineNumber + firstLine - 1, end: endLine + firstLine - 1 });
+    });
+    if (onnote) editor.addCommand(monaco.KeyCode.KeyN, () => onnote!());
     decorations = editor.createDecorationsCollection();
     const fit = () => {
       if (fill) return;
@@ -71,6 +86,13 @@
       const first = highlights[0];
       if (first) editor.revealLineNearTop(first.start - firstLine + 1);
     }
+    for (const l of noted) {
+      if (l.end < firstLine) continue;
+      marks.push({
+        range: new monaco.Range(Math.max(1, l.start - firstLine + 1), 1, l.end - firstLine + 1, 1),
+        options: { isWholeLine: true, glyphMarginClassName: 'note-glyph', glyphMarginHoverMessage: { value: 'Your note' } } as never,
+      });
+    }
     decorations!.set(marks);
   });
 
@@ -86,4 +108,5 @@
   :global(.hl-removed) { background: var(--del); }
   :global(.hl-added) { background: var(--add); }
   :global(.hl-moved) { background: var(--same); }
+  :global(.note-glyph) { background: var(--action); width: 4px !important; margin-left: 6px; border-radius: 2px; }
 </style>

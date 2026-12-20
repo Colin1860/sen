@@ -1,6 +1,6 @@
 <script lang="ts">
   import CodePane from './CodePane.svelte';
-  import { file, type Region, type Rev } from './api';
+  import { file, type Lines, type Region, type Rev } from './api';
 
   type Props = {
     region: Region;
@@ -12,8 +12,17 @@
     onopen?: () => void;
     /** Open this place in VS Code, on the user's checkout. */
     onedit?: () => void;
+    /** File lines with a note. */
+    noted?: Lines[];
+    /** Write a note on these file lines. */
+    onnote?: (lines: Lines) => void;
   };
-  let { region, rev, caption, tone, wholeFile, onopen, onedit }: Props = $props();
+  let { region, rev, caption, tone, wholeFile, onopen, onedit, noted = [], onnote }: Props = $props();
+
+  // The lines selected in the code; without a selection a note goes on the first changed
+  // lines, or else the whole item.
+  let selection = $state<Lines | null>(null);
+  const note = () => onnote?.(selection ?? region.changed[0] ?? region.item);
 
   let text = $state<string | null | undefined>(undefined);
   $effect(() => {
@@ -33,6 +42,7 @@
   <header>
     <span>{caption}</span>
     <span class="actions">
+      {#if onnote}<button class="open" onclick={note} title="Select lines first, or press n in the code">{selection ? 'Note on selection' : 'Note'}</button>{/if}
       {#if onopen}<button class="open" onclick={onopen}>Open file</button>{/if}
       {#if onedit}<button class="open" onclick={onedit}>VS Code</button>{/if}
     </span>
@@ -43,7 +53,7 @@
     <p class="note">This file does not exist at {rev}.</p>
   {:else}
     {#key `${region.path}:${view.firstLine}:${wholeFile}`}
-      <CodePane path={region.path} text={view.text} firstLine={view.firstLine} highlights={region.changed} {tone} />
+      <CodePane path={region.path} text={view.text} firstLine={view.firstLine} highlights={region.changed} {tone} {noted} onselect={(l) => (selection = l)} onnote={onnote ? note : undefined} />
     {/key}
   {/if}
 </section>

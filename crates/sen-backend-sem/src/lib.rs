@@ -78,6 +78,54 @@ fn claim(c: &SemanticChange, files: &[FilePair]) -> Claim {
     }
 }
 
+/// One item of a file: name, kind, the item it sits in, and its lines (1-based, inclusive).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub name: String,
+    pub kind: String,
+    /// The enclosing item's name, `::`-separated from the outside in.
+    pub parent: Option<String>,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl SemCore {
+    /// The items sem-core finds in one file, outermost first. Fixed-size chunks of files it
+    /// does not understand are not items and are left out.
+    pub fn items(&self, path: &str, text: &str) -> Vec<Item> {
+        let entities: Vec<_> =
+            self.registry.extract_entities(path, text).into_iter().filter(|e| e.entity_type != "chunk").collect();
+        let by_id: std::collections::HashMap<&str, &sem_core::model::entity::SemanticEntity> =
+            entities.iter().map(|e| (e.id.as_str(), e)).collect();
+        let parent = |e: &sem_core::model::entity::SemanticEntity| {
+            let mut names = Vec::new();
+            let mut cur = e.parent_id.as_deref();
+            // A cycle cannot happen in a tree, but a bound costs nothing.
+            while let Some(id) = cur
+                && names.len() < 32
+            {
+                let Some(p) = by_id.get(id) else { break };
+                names.push(p.name.clone());
+                cur = p.parent_id.as_deref();
+            }
+            names.reverse();
+            (!names.is_empty()).then(|| names.join("::"))
+        };
+        let mut items: Vec<Item> = entities
+            .iter()
+            .map(|e| Item {
+                name: e.name.clone(),
+                kind: e.entity_type.clone(),
+                parent: parent(e),
+                start: e.start_line,
+                end: e.end_line,
+            })
+            .collect();
+        items.sort_by_key(|i| (i.start, std::cmp::Reverse(i.end)));
+        items
+    }
+}
+
 /// For Rust, the first line of an item including the attributes and comments directly above
 /// it, so that `#[cfg(..)]` and doc comments belong to the item. Other files: `start`.
 fn with_attributes(files: &[FilePair], path: &str, start: usize, before: bool) -> usize {
@@ -116,6 +164,16 @@ fn only_attributes(src: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn items_of_a_file_with_parents() {
+        let src = "struct A;\n\nimpl A {\n    fn f(&self) {}\n}\n\nmod tests {\n    fn f() {}\n}\n";
+        let items = SemCore::new().items("a.rs", src);
+        let names: Vec<_> = items.iter().map(|i| (i.name.as_str(), i.parent.as_deref(), i.start, i.end)).collect();
+        assert!(names.contains(&("f", Some("A"), 4, 4)), "{names:?}");
+        assert!(names.contains(&("f", Some("tests"), 8, 8)), "{names:?}");
+        assert!(names.contains(&("tests", None, 7, 9)), "{names:?}");
+    }
 
     #[test]
     fn attributes_and_docs_belong_to_the_item() {

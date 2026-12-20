@@ -180,13 +180,15 @@ pub struct Anchor {
 
 **Re-anchoring after a push:** diff the old head against the new head with this tool's own analysis, then move each note along with its code. If the code changed, keep the note and mark it "code changed". If no unique match is found, list it as "lost" with its original snippet. Never drop a note or guess between candidates.
 
+(Implemented, more simply than above: "item, then text", no diff between heads. A note stores its commit, side, path, lines, their exact text and the innermost item (name, kind, parent) from sem-core. Each time notes are listed they are placed on the version on screen, on their side, by `notes::place`: the same item in the same file, with the text once inside it, is "here" even if the lines shifted; the item without that text is "code changed", shown on the whole item; no such item, the text once in the file is "here"; else the text once anywhere else at that version, found with `git grep -F` on its first non-blank line and checked in full, is "moved"; else "not found", with the original text. Two candidates always mean "not found". A note can also be on the whole review. In the page: select lines and press `n` or use "Note" above the code; notes show under their change, as a mark in the gutter, and in a Notes view with "Copy all as markdown". The dashboard shows open notes per review.)
+
 **Reviewed marks:** each change can be ticked off. The mark holds only while its text and caveats stay the same, so a new push shows just what is new since the last look. (Implemented: a change's id is a hash of its verdict and caveats, its item, and the text of its changed lines, not their line numbers. Marks live in `sen.db`, `$XDG_DATA_HOME/sen/` or `~/.local/share/sen/`, mode 0600. If the store cannot be opened, the review still opens and marks last one run.)
 
 **Getting notes out:** copy one note, or export all as markdown with `path:line` and GitLab links, to paste by hand.
 
 **History and dashboard.** Every review sen opens is remembered in the same SQLite file: what it was (MR or range, repo), when it was last opened, and the version reviewed.
 
-- `sen` with no arguments opens the dashboard on the same local page, newest first. (Implemented, without open notes yet. One server holds the dashboard and the review on screen; "Open" runs the analysis in that process and switches to it, so no second server is left running.) Per review: title, repo, last opened, "12 of 31 read", open notes, and whether the MR has new commits since the last look.
+- `sen` with no arguments opens the dashboard on the same local page, newest first. (Implemented. One server holds the dashboard and the review on screen; "Open" runs the analysis in that process and switches to it, so no second server is left running.) Per review: title, repo, last opened, "12 of 31 read", open notes, and whether the MR has new commits since the last look.
 - "New since you looked" comes from GitLab on request (one API call per MR, read-only), never in the background. For a range it is whether the branch moved.
 - One click reopens a review at the latest version, with read marks and notes carried over by re-anchoring. What is new since the last look is listed first.
 - Done reviews can be archived; nothing is deleted without asking. The file is private and local, like the notes.

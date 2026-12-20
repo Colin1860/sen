@@ -4,12 +4,14 @@ import type { Rev } from './api';
 
 export type View =
   | { kind: 'home' }
+  | { kind: 'notes' }
   | { kind: 'review'; change: number }
   | { kind: 'browse'; rev: Rev; path: string | null; line: number | null };
 
 export function read(): View {
   const p = new URLSearchParams(location.hash.slice(1));
   if (p.get('v') === 'home') return { kind: 'home' };
+  if (p.get('v') === 'notes') return { kind: 'notes' };
   if (p.get('v') === 'browse') {
     const rev: Rev = p.get('rev') === 'base' ? 'base' : 'head';
     const line = Number(p.get('l'));
@@ -23,8 +25,8 @@ export function write(v: View, push: boolean) {
   const old = new URLSearchParams(location.hash.slice(1));
   const p = new URLSearchParams();
   p.set('t', old.get('t') ?? '');
-  if (v.kind === 'home') {
-    p.set('v', 'home');
+  if (v.kind === 'home' || v.kind === 'notes') {
+    p.set('v', v.kind);
   } else if (v.kind === 'review') {
     p.set('c', String(v.change));
   } else {

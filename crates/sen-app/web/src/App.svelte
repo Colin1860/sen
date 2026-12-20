@@ -9,10 +9,17 @@
     prefs as loadPrefs,
     report as loadReport,
     savePrefs,
+    notes as loadNotes,
+    addNote,
     type Change,
     type Checkout,
+    type Lines,
+    type Note,
+    type NoteLines,
+    type Region,
     type Report,
   } from './api';
+  import NoteCard from './NoteCard.svelte';
   import CheckoutNote from './CheckoutNote.svelte';
   import { facts, fileName, groupOf, groupTitles, headline, name, subtitle, type Group } from './words';
   import { apply, resolve, type Theme, type ThemeChoice } from './themes';
@@ -83,12 +90,128 @@
       }
       report = r;
       error = null;
+      await refreshNotes();
     } catch (e) {
       error = String(e);
     }
     loaded = true;
   }
   load();
+
+  // Your notes on this review, each placed on the version on screen by the server.
+  let noteList = $state<Note[]>([]);
+  let notesSaved = $state(false);
+  async function refreshNotes() {
+    try {
+      const n = await loadNotes();
+      noteList = n.notes;
+      notesSaved = n.saved;
+    } catch (e) {
+      showNotice(String(e));
+    }
+  }
+  const noteDone = (err: string | null) => {
+    if (err) showNotice(err);
+    refreshNotes();
+  };
+  const openNotes = $derived(noteList.filter((n) => n.state === 'open').length);
+
+  // A note being written: on lines (`at`), or on the whole review (`at` null).
+  let draft = $state<{ at: NoteLines | null } | null>(null);
+  let draftText = $state('');
+  let savingNote = $state(false);
+
+  function startNote(at: NoteLines | null) {
+    if (!notesSaved) return showNotice('Notes cannot be kept: this review is not in sen’s store.');
+    draft = { at };
+    draftText = '';
+  }
+
+  async function saveNote() {
+    if (!draft || !draftText.trim()) return;
+    savingNote = true;
+    const err = await addNote(draftText, draft.at);
+    savingNote = false;
+    if (err) return showNotice(err);
+    draft = null;
+    await refreshNotes();
+  }
+
+  function onDraftKey(e: KeyboardEvent) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) saveNote();
+    if (e.key === 'Escape') draft = null;
+  }
+
+  const sideOf = (n: Note): 'base' | 'head' => (n.anchor?.side === 'before' ? 'base' : 'head');
+  /** Where a note is on the version on screen, unless it was not found. */
+  const placed = (n: Note): (Lines & { path: string }) | null =>
+    n.place && n.place.status !== 'lost' ? n.place : null;
+  const overlaps = (a: Lines, b: Lines) => a.start <= b.end && b.start <= a.end;
+
+  /** Notes on a region's code, on its side. With `all`, anywhere in its file. */
+  function notesIn(r: Region, rev: 'base' | 'head', all = false): Note[] {
+    return noteList.filter((n) => {
+      const p = placed(n);
+      return p && sideOf(n) === rev && p.path === r.path && (all || overlaps(p, r.item));
+    });
+  }
+  const notedLines = (r: Region, rev: 'base' | 'head') =>
+    notesIn(r, rev, wholeFile).map((n) => placed(n)!).map(({ start, end }) => ({ start, end }));
+
+  /**
+   * The change a note belongs to: of the regions on its side around its lines (where it is
+   * now, or where it was written if not found), one whose changed lines it touches, then the
+   * smallest. -1 if none.
+   */
+  function changeOf(n: Note): number {
+    const at = placed(n) ?? n.anchor;
+    if (!report || !at) return -1;
+    const rev = sideOf(n);
+    let best = -1;
+    let score = Infinity;
+    report.changes.forEach((c, i) => {
+      for (const r of rev === 'base' ? c.before : c.after) {
+        if (r.path !== at.path || !overlaps(at, r.item)) continue;
+        const s = (r.changed.some((l) => overlaps(l, at)) ? 0 : 1e9) + (r.item.end - r.item.start);
+        if (s < score) [best, score] = [i, s];
+      }
+    });
+    return best;
+  }
+  const noteChange = $derived(new Map(noteList.map((n) => [n.id, changeOf(n)])));
+  const notesOf = (i: number) => noteList.filter((n) => noteChange.get(n.id) === i);
+
+  /** The change showing a note's code, else the file in the browser. */
+  function jump(n: Note) {
+    const p = placed(n);
+    if (!p) return;
+    const i = noteChange.get(n.id) ?? -1;
+    if (i >= 0) select(i);
+    else browse(sideOf(n), p.path, p.start);
+  }
+
+  /** All notes as markdown, for pasting into GitLab or a message. */
+  async function copyNotes() {
+    if (!report) return;
+    const lines = (s: number, e: number) => (s === e ? `${s}` : `${s}-${e}`);
+    const out = [`## Notes on ${report.title}`, ''];
+    if (report.mr) out.push(report.mr.web_url, '');
+    for (const n of noteList) {
+      const p = placed(n);
+      const a = n.anchor;
+      let where = 'Overall';
+      if (a && p) where = `\`${p.path}:${lines(p.start, p.end)}\`${sideOf(n) === 'base' ? ' (before)' : ''}`;
+      else if (a) where = `\`${a.path}:${lines(a.start, a.end)}\` at ${a.side} of an older version (code not found now)`;
+      const body = n.body.replace(/\n/g, '\n  ');
+      out.push(`- ${n.state === 'done' ? '~~' : ''}${where}${n.state === 'done' ? '~~ (done)' : ''}: ${body}`);
+    }
+    try {
+      await navigator.clipboard.writeText(out.join('\n') + '\n');
+      showNotice(`Copied ${noteList.length} ${noteList.length === 1 ? 'note' : 'notes'} as markdown.`);
+    } catch (e) {
+      showNotice(`Could not copy: ${e}`);
+    }
+  }
 
   /** From the dashboard: open a past review at its latest version. */
   async function switchTo(id: number): Promise<string | null> {
@@ -191,7 +314,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (view.kind !== 'review') return;
+    if (view.kind !== 'review' || draft) return;
     if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'j') step(1);
@@ -199,6 +322,11 @@
     else if (e.key === 'f') wholeFile = !wholeFile;
     else if (e.key === 'm') toggleRead(selected);
     else if (e.key === 'b') browse('head');
+    else if (e.key === 'n' && change) {
+      e.preventDefault();
+      const [r, side] = change.after[0] ? [change.after[0], 'head' as const] : [change.before[0], 'base' as const];
+      if (r) startNote({ side, path: r.path, ...(r.changed[0] ?? r.item) });
+    }
   }
 
   const crosses = (c: Change) =>
@@ -251,6 +379,11 @@
   {#if report && view.kind === 'review'}
     <button class="pill" onclick={() => browse('head')}>Browse files</button>
   {/if}
+  {#if report && view.kind !== 'home'}
+    <button class="pill" aria-pressed={view.kind === 'notes'} onclick={() => navigate(view.kind === 'notes' ? { kind: 'review', change: selected } : { kind: 'notes' }, true)}>
+      Notes{openNotes ? ` (${openNotes})` : ''}
+    </button>
+  {/if}
   {#if view.kind === 'home'}
     {#if report}
       <button class="pill" onclick={() => navigate({ kind: 'review', change: selected }, true)}>Back to review</button>
@@ -275,6 +408,30 @@
   <p class="message">Loading…</p>
 {:else if view.kind === 'home' || !report}
   <Home onopen={switchTo} />
+{:else if view.kind === 'notes'}
+  <main class="notes-view">
+    <div class="top">
+      <div>
+        <h2 class="headline">Your notes</h2>
+        <p class="sub">Private to you, kept on this computer. {openNotes} open, {noteList.length - openNotes} done.</p>
+      </div>
+      <div class="row">
+        <button class="outline" disabled={!noteList.length} onclick={copyNotes}>Copy all as markdown</button>
+        <button class="mark" onclick={() => startNote(null)}>Note on the whole review</button>
+      </div>
+    </div>
+    {#if !notesSaved}
+      <p class="message">Notes cannot be kept: this review is not in sen’s store.</p>
+    {/if}
+    {#if draft && !draft.at}{@render composer('On the whole review')}{/if}
+    <div class="note-list">
+      {#each noteList as n (n.id)}
+        <NoteCard note={n} showWhere onchanged={noteDone} onjump={n.anchor ? () => jump(n) : undefined} />
+      {:else}
+        {#if notesSaved}<p class="sub">No notes yet. Select lines in a change and press n, or use the Note button above the code.</p>{/if}
+      {/each}
+    </div>
+  </main>
 {:else if view.kind === 'browse'}
   <Browser
     {report}
@@ -345,7 +502,7 @@
           {#if change.before.length}
             <div class="side">
               {#each change.before as r}
-                <RegionPane region={r} rev="base" caption={`Before, ${fileName(r.path)}`} tone={tone(change) ? 'moved' : 'removed'} {wholeFile} onopen={() => browse('base', r.path, r.item.start)} />
+                <RegionPane region={r} rev="base" caption={`Before, ${fileName(r.path)}`} tone={tone(change) ? 'moved' : 'removed'} {wholeFile} onopen={() => browse('base', r.path, r.item.start)} noted={notedLines(r, 'base')} onnote={(l) => startNote({ side: 'base', path: r.path, ...l })} />
               {/each}
             </div>
           {/if}
@@ -357,7 +514,7 @@
           {#if change.after.length}
             <div class="side">
               {#each change.after as r}
-                <RegionPane region={r} rev="head" caption={`After, ${fileName(r.path)}`} tone={tone(change) ? 'moved' : 'added'} {wholeFile} onopen={() => browse('head', r.path, r.item.start)} onedit={() => edit(r.path, (r.changed[0] ?? r.item).start)} />
+                <RegionPane region={r} rev="head" caption={`After, ${fileName(r.path)}`} tone={tone(change) ? 'moved' : 'added'} {wholeFile} onopen={() => browse('head', r.path, r.item.start)} onedit={() => edit(r.path, (r.changed[0] ?? r.item).start)} noted={notedLines(r, 'head')} onnote={(l) => startNote({ side: 'head', path: r.path, ...l })} />
               {/each}
             </div>
           {/if}
@@ -367,19 +524,56 @@
           <div class="checkout"><CheckoutNote {checkout} path={change.after[0].path} reviewHead={report.head} /></div>
         {/if}
 
+        {#if (draft && draft.at) || notesOf(selected).length}
+          <section class="your-notes">
+            <h3>Your notes</h3>
+            {#if draft && draft.at}
+              {@render composer(`${draft.at.side === 'base' ? 'Before' : 'After'}, ${fileName(draft.at.path)} ${draft.at.start === draft.at.end ? `line ${draft.at.start}` : `lines ${draft.at.start}–${draft.at.end}`}`)}
+            {/if}
+            {#each notesOf(selected) as n (n.id)}
+              <NoteCard note={n} showWhere onchanged={noteDone} />
+            {/each}
+          </section>
+        {/if}
+
         <section class="facts">
           <h3>What to know</h3>
           {#each facts(change) as f}
             <div class="fact"><b>{f.head}</b><span>{f.text}</span></div>
           {/each}
         </section>
-        <p class="keys">j / k next and previous · f item or whole file ({wholeFile ? 'whole file' : 'item'}) · m mark as read · b browse files</p>
+        <p class="keys">j / k next and previous · f item or whole file ({wholeFile ? 'whole file' : 'item'}) · m mark as read · n note · b browse files</p>
       </main>
     {/if}
   </div>
 {/if}
 
+{#snippet composer(where: string)}
+  <div class="composer">
+    <p class="sub">New note · {where}</p>
+    <!-- svelte-ignore a11y_autofocus -->
+    <textarea bind:value={draftText} onkeydown={onDraftKey} rows="3" autofocus aria-label="New note" placeholder="What do you want to remember or ask?"></textarea>
+    <div class="row">
+      <button class="mark" disabled={savingNote || !draftText.trim()} onclick={saveNote}>Save note</button>
+      <button class="link" onclick={() => (draft = null)}>Cancel</button>
+      <span class="sub">⌘ Enter to save · Esc to cancel</span>
+    </div>
+  </div>
+{/snippet}
+
 <style>
+  .your-notes { margin-top: 24px; max-width: 760px; display: flex; flex-direction: column; gap: 10px; }
+  .your-notes h3 { font-size: 16px; margin: 0; }
+  .notes-view { padding: 20px 28px 40px; max-width: 880px; }
+  .note-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+  .composer { background: var(--paper); border-radius: 12px; padding: 12px 16px; margin-top: 8px; }
+  .composer .sub { margin: 0 0 6px; font-size: 13px; }
+  .composer textarea {
+    width: 100%; box-sizing: border-box; font: inherit; padding: 8px; border-radius: 8px;
+    border: 1px solid var(--hair); background: var(--ground); color: var(--ink); resize: vertical;
+  }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+  .link { border: 0; background: none; color: var(--action); text-decoration: underline; }
   .sky {
     position: relative;
     height: 96px;

@@ -21,7 +21,7 @@ use axum::extract::{Path as UrlPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use serde::Serialize;
 use eyre::{Result, WrapErr as _};
 use rust_embed::RustEmbed;
@@ -146,6 +146,8 @@ pub fn serve(start: Startup, port: u16, open: bool) -> Result<()> {
             .route("/reviews/{id}/open", post(open_review))
             .route("/reviews/{id}/archive", post(archive_review))
             .route("/reviews/{id}/fresh", get(review_fresh))
+            .route("/notes", get(get_notes).post(post_note))
+            .route("/notes/{id}", put(put_note).delete(delete_note))
             .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
         let router = Router::new()
             .nest("/api", api)
@@ -456,6 +458,7 @@ struct ReviewItem {
     first_opened: i64,
     last_opened: i64,
     archived: bool,
+    open_notes: usize,
 }
 
 async fn get_reviews(State(app): State<Arc<App>>) -> Response {
@@ -480,6 +483,7 @@ async fn get_reviews(State(app): State<Arc<App>>) -> Response {
                 first_opened: r.first_opened,
                 last_opened: r.last_opened,
                 archived: r.archived,
+                open_notes: r.open_notes,
             })
             .collect();
         Ok(ReviewList { saved: true, current, reviews })
@@ -561,6 +565,203 @@ struct Prefs {
 }
 
 /// `$XDG_CONFIG_HOME/sen/ui.json`, else `~/.config/sen/ui.json`.
+/// Longest note sen keeps.
+const NOTE_LIMIT: usize = 20_000;
+
+#[derive(Serialize)]
+struct NoteList {
+    /// Whether notes can be kept this run (the review is in the store).
+    saved: bool,
+    notes: Vec<NoteItem>,
+}
+
+#[derive(Serialize)]
+struct NoteItem {
+    id: i64,
+    body: String,
+    state: String,
+    created: i64,
+    updated: i64,
+    anchor: Option<AnchorItem>,
+    /// Where the note is on the version on screen; `None` for a note on the whole review.
+    place: Option<crate::notes::Placement>,
+}
+
+#[derive(Serialize)]
+struct AnchorItem {
+    side: String,
+    path: String,
+    start: usize,
+    end: usize,
+    text: String,
+    item: Option<String>,
+    kind: Option<String>,
+    parent: Option<String>,
+}
+
+impl Current {
+    /// The commit notes written on `side` are placed on.
+    fn side_commit(&self, side: &str) -> &Oid {
+        if side == "before" { &self.base } else { &self.head }
+    }
+}
+
+async fn get_notes(State(app): State<Arc<App>>) -> Response {
+    let cur = with_current!(app);
+    let result = blocking(move || {
+        let Some(review) = cur.review else { return Ok(NoteList { saved: false, notes: Vec::new() }) };
+        let notes = app.store()?.notes(review)?;
+        let sem = sen_backend_sem::SemCore::new();
+        let notes = notes
+            .into_iter()
+            .map(|n| {
+                let place = n.anchor.as_ref().map(|a| {
+                    let v = crate::notes::AtCommit { repo: &cur.repo, commit: cur.side_commit(&a.side), sem: &sem };
+                    crate::notes::place(a, &v)
+                });
+                NoteItem {
+                    id: n.id,
+                    body: n.body,
+                    state: n.state,
+                    created: n.created,
+                    updated: n.updated,
+                    anchor: n.anchor.map(|a| AnchorItem {
+                        side: a.side,
+                        path: a.path,
+                        start: a.start,
+                        end: a.end,
+                        text: a.text,
+                        item: a.item,
+                        kind: a.kind,
+                        parent: a.parent,
+                    }),
+                    place,
+                }
+            })
+            .collect();
+        Ok(NoteList { saved: true, notes })
+    })
+    .await;
+    match result {
+        Ok(l) => axum::Json(l).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct NewNote {
+    body: String,
+    /// Lines on one side of the review; none for a note on the whole review.
+    at: Option<NoteLines>,
+}
+
+#[derive(Deserialize)]
+struct NoteLines {
+    side: Rev,
+    path: PathBuf,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Serialize)]
+struct Created {
+    id: i64,
+}
+
+async fn post_note(State(app): State<Arc<App>>, axum::Json(req): axum::Json<NewNote>) -> Response {
+    let cur = with_current!(app);
+    if req.body.trim().is_empty() || req.body.len() > NOTE_LIMIT {
+        return (StatusCode::BAD_REQUEST, "a note needs text, at most 20000 bytes").into_response();
+    }
+    if let Some(at) = &req.at
+        && (!is_repo_relative(&at.path) || at.start == 0 || at.end < at.start)
+    {
+        return (StatusCode::BAD_REQUEST, "bad lines").into_response();
+    }
+    let result = blocking(move || {
+        let Some(review) = cur.review else { return Ok(Err("this review is not saved, so notes cannot be kept")) };
+        let anchor = match req.at {
+            None => None,
+            Some(at) => {
+                let commit = cur.commit(at.side);
+                let text = cur.repo.file_at(commit, &at.path)?.and_then(|b| String::from_utf8(b).ok());
+                let Some(text) = text.filter(|t| !t.contains('\0')) else { return Ok(Err("no such text file")) };
+                let lines: Vec<&str> = text.split_inclusive('\n').collect();
+                if at.end > lines.len() {
+                    return Ok(Err("bad lines"));
+                }
+                let path = at.path.to_string_lossy().into_owned();
+                let items = sen_backend_sem::SemCore::new().items(&path, &text);
+                let item = crate::notes::innermost(&items, at.start, at.end).cloned();
+                Some(sen_store::Anchor {
+                    commit: commit.clone(),
+                    side: match at.side {
+                        Rev::Base => "before".into(),
+                        Rev::Head => "after".into(),
+                    },
+                    path,
+                    start: at.start,
+                    end: at.end,
+                    text: lines[at.start - 1..at.end].concat(),
+                    item: item.as_ref().map(|i| i.name.clone()),
+                    kind: item.as_ref().map(|i| i.kind.clone()),
+                    parent: item.and_then(|i| i.parent),
+                })
+            }
+        };
+        Ok(Ok(app.store()?.add_note(review, req.body.trim_end(), anchor.as_ref())?))
+    })
+    .await;
+    match result {
+        Ok(Ok(id)) => axum::Json(Created { id }).into_response(),
+        Ok(Err(msg)) => (StatusCode::BAD_REQUEST, msg).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct NoteChange {
+    body: Option<String>,
+    state: Option<String>,
+}
+
+async fn put_note(
+    State(app): State<Arc<App>>,
+    UrlPath(id): UrlPath<i64>,
+    axum::Json(req): axum::Json<NoteChange>,
+) -> Response {
+    let cur = with_current!(app);
+    if req.body.as_ref().is_some_and(|b| b.trim().is_empty() || b.len() > NOTE_LIMIT)
+        || req.state.as_ref().is_some_and(|s| !matches!(s.as_str(), "open" | "done"))
+    {
+        return (StatusCode::BAD_REQUEST, "bad note").into_response();
+    }
+    let result = blocking(move || {
+        let Some(review) = cur.review else { return Ok(false) };
+        app.store()?.update_note(review, id, req.body.as_deref().map(str::trim_end), req.state.as_deref())
+    })
+    .await;
+    match result {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (StatusCode::NOT_FOUND, "no such note in this review").into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+async fn delete_note(State(app): State<Arc<App>>, UrlPath(id): UrlPath<i64>) -> Response {
+    let cur = with_current!(app);
+    let result = blocking(move || {
+        let Some(review) = cur.review else { return Ok(false) };
+        app.store()?.delete_note(review, id)
+    })
+    .await;
+    match result {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => (StatusCode::NOT_FOUND, "no such note in this review").into_response(),
+        Err(e) => internal(e),
+    }
+}
+
 fn prefs_path() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)

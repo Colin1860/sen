@@ -80,7 +80,7 @@
       </p>
       <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax={r.total} aria-valuenow={r.read}>
         <div class="bar"><div style:width={`${r.total ? (r.read / r.total) * 100 : 100}%`}></div></div>
-        <span>{r.read} of {r.total} read</span>
+        <span>{r.read} of {r.total} read{r.open_notes ? ` · ${r.open_notes} open ${r.open_notes === 1 ? 'note' : 'notes'}` : ''}</span>
       </div>
       {#if freshness[r.id]}<p class="note">{freshness[r.id]}</p>{/if}
       {#if openError[r.id]}<p class="note error">{openError[r.id]}</p>{/if}

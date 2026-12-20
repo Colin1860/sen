@@ -2,6 +2,7 @@
 //! With neither, open the dashboard of past reviews.
 
 mod analysis;
+mod notes;
 mod server;
 mod session;
 

@@ -32,7 +32,7 @@ function mainRegion(c: Change): Region | undefined {
 }
 
 // Rust keywords for the kinds sem-core reports; other kinds show the bare name.
-const KIND_WORD: Record<string, string> = {
+export const KIND_WORD: Record<string, string> = {
   function: 'fn', method: 'fn', impl: 'impl', module: 'mod', struct: 'struct', enum: 'enum',
   trait: 'trait', const: 'const', static: 'static', type: 'type', type_alias: 'type', macro: 'macro', union: 'union',
   class: 'class',

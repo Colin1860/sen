@@ -150,6 +150,7 @@ export type ReviewItem = {
   first_opened: number;
   last_opened: number;
   archived: boolean;
+  open_notes: number;
 };
 export type ReviewList = { saved: boolean; current: number | null; reviews: ReviewItem[] };
 
@@ -163,6 +164,60 @@ async function post(path: string, body?: unknown): Promise<string | null> {
     headers: { 'x-sen-token': token, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  return res.ok ? null : await res.text();
+}
+
+export type NoteAnchor = {
+  side: 'before' | 'after';
+  path: string;
+  start: number;
+  end: number;
+  text: string;
+  item: string | null;
+  kind: string | null;
+  parent: string | null;
+};
+export type Placement =
+  | { status: 'here' | 'moved' | 'changed'; path: string; start: number; end: number }
+  | { status: 'lost' };
+export type Note = {
+  id: number;
+  body: string;
+  state: 'open' | 'done';
+  created: number;
+  updated: number;
+  anchor: NoteAnchor | null;
+  place: Placement | null;
+};
+export type NoteList = { saved: boolean; notes: Note[] };
+export type NoteLines = { side: Rev; path: string; start: number; end: number };
+
+export async function notes(): Promise<NoteList> {
+  const res = await fetch('./api/notes', { headers: { 'x-sen-token': token } });
+  if (res.status === 404) return { saved: false, notes: [] };
+  if (!res.ok) throw new Error(`loading notes: ${res.status} ${await res.text()}`);
+  return res.json();
+}
+
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
+  return fetch(`./api/${path}`, {
+    method,
+    headers: { 'x-sen-token': token, 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+/** Resolves to an error message, or null. */
+export async function addNote(body: string, at: NoteLines | null): Promise<string | null> {
+  const res = await send('POST', 'notes', { body, at });
+  return res.ok ? null : await res.text();
+}
+export async function updateNote(id: number, change: { body?: string; state?: 'open' | 'done' }): Promise<string | null> {
+  const res = await send('PUT', `notes/${id}`, change);
+  return res.ok ? null : await res.text();
+}
+export async function deleteNote(id: number): Promise<string | null> {
+  const res = await send('DELETE', `notes/${id}`);
   return res.ok ? null : await res.text();
 }
 

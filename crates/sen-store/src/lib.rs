@@ -1,5 +1,5 @@
-//! sen's private, local state: which reviews were opened and which changes were read.
-//! Later also notes. One SQLite file, by default `$XDG_DATA_HOME/sen/sen.db` or
+//! sen's private, local state: which reviews were opened, which changes were read, and the
+//! notes written on them. One SQLite file, by default `$XDG_DATA_HOME/sen/sen.db` or
 //! `~/.local/share/sen/sen.db`, readable only by the user. Nothing here is sent anywhere.
 
 use std::path::{Path, PathBuf};
@@ -31,6 +31,25 @@ const MIGRATIONS: &[&str] = &[
         read_at   INTEGER NOT NULL,
         PRIMARY KEY (review, change_id)
     ) WITHOUT ROWID;",
+    "CREATE TABLE notes (
+        id        INTEGER PRIMARY KEY,
+        review    INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+        body      TEXT NOT NULL,
+        state     TEXT NOT NULL DEFAULT 'open',
+        created   INTEGER NOT NULL,
+        updated   INTEGER NOT NULL,
+        -- Where it was written; all NULL for a note on the whole review.
+        a_commit  TEXT,
+        a_side    TEXT,
+        a_path    TEXT,
+        a_start   INTEGER,
+        a_end     INTEGER,
+        a_text    TEXT,
+        a_item    TEXT,
+        a_kind    TEXT,
+        a_parent  TEXT
+    );
+    CREATE INDEX notes_by_review ON notes(review);",
 ];
 
 pub struct Store {
@@ -68,6 +87,38 @@ pub struct Review {
     pub first_opened: i64,
     pub last_opened: i64,
     pub archived: bool,
+    /// Notes not marked done.
+    pub open_notes: usize,
+}
+
+/// Where a note was written: the version, side and lines, and what was there, to find it
+/// again on a later version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Anchor {
+    pub commit: String,
+    /// "before" or "after".
+    pub side: String,
+    pub path: String,
+    pub start: usize,
+    pub end: usize,
+    /// The text of those lines when the note was written.
+    pub text: String,
+    /// The innermost item around the lines, if any: name, kind and parent.
+    pub item: Option<String>,
+    pub kind: Option<String>,
+    pub parent: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    pub id: i64,
+    pub body: String,
+    /// "open" or "done".
+    pub state: String,
+    pub created: i64,
+    pub updated: i64,
+    /// `None` for a note on the whole review.
+    pub anchor: Option<Anchor>,
 }
 
 impl Store {
@@ -174,14 +225,88 @@ impl Store {
         Ok(rows)
     }
 
+    pub fn add_note(&self, review: i64, body: &str, anchor: Option<&Anchor>) -> Result<i64> {
+        let now = now();
+        let a = anchor;
+        self.conn.execute(
+            "INSERT INTO notes (review, body, created, updated,
+                a_commit, a_side, a_path, a_start, a_end, a_text, a_item, a_kind, a_parent)
+             VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                review,
+                body,
+                now,
+                a.map(|a| &a.commit),
+                a.map(|a| &a.side),
+                a.map(|a| &a.path),
+                a.map(|a| a.start as i64),
+                a.map(|a| a.end as i64),
+                a.map(|a| &a.text),
+                a.and_then(|a| a.item.as_ref()),
+                a.and_then(|a| a.kind.as_ref()),
+                a.and_then(|a| a.parent.as_ref()),
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// A review's notes, oldest first.
+    pub fn notes(&self, review: i64) -> Result<Vec<Note>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, body, state, created, updated,
+                a_commit, a_side, a_path, a_start, a_end, a_text, a_item, a_kind, a_parent
+             FROM notes WHERE review = ?1 ORDER BY created, id",
+        )?;
+        let notes = stmt
+            .query_map([review], |r| {
+                let commit: Option<String> = r.get(5)?;
+                let anchor = match commit {
+                    Some(commit) => Some(Anchor {
+                        commit,
+                        side: r.get(6)?,
+                        path: r.get(7)?,
+                        start: r.get::<_, i64>(8)? as usize,
+                        end: r.get::<_, i64>(9)? as usize,
+                        text: r.get(10)?,
+                        item: r.get(11)?,
+                        kind: r.get(12)?,
+                        parent: r.get(13)?,
+                    }),
+                    None => None,
+                };
+                Ok(Note { id: r.get(0)?, body: r.get(1)?, state: r.get(2)?, created: r.get(3)?, updated: r.get(4)?, anchor })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(notes)
+    }
+
+    /// Changes a note's text or state. Only notes of `review` can be changed through it.
+    pub fn update_note(&self, review: i64, id: i64, body: Option<&str>, state: Option<&str>) -> Result<bool> {
+        if let Some(state) = state
+            && !matches!(state, "open" | "done")
+        {
+            return Err(eyre!("unknown note state {state}"));
+        }
+        let n = self.conn.execute(
+            "UPDATE notes SET body = coalesce(?3, body), state = coalesce(?4, state), updated = ?5
+             WHERE id = ?1 AND review = ?2",
+            params![id, review, body, state, now()],
+        )?;
+        Ok(n == 1)
+    }
+
+    pub fn delete_note(&self, review: i64, id: i64) -> Result<bool> {
+        Ok(self.conn.execute("DELETE FROM notes WHERE id = ?1 AND review = ?2", params![id, review])? == 1)
+    }
+
     pub fn set_archived(&self, review: i64, archived: bool) -> Result<()> {
         self.conn.execute("UPDATE reviews SET archived = ?2 WHERE id = ?1", params![review, archived])?;
         Ok(())
     }
 }
 
-const REVIEW_COLUMNS: &str =
-    "id, key, kind, title, repo, url, base, head, total, read, first_opened, last_opened, archived";
+const REVIEW_COLUMNS: &str = "id, key, kind, title, repo, url, base, head, total, read, first_opened, \
+    last_opened, archived, (SELECT count(*) FROM notes n WHERE n.review = reviews.id AND n.state = 'open')";
 
 fn review_row(r: &rusqlite::Row) -> rusqlite::Result<Review> {
     Ok(Review {
@@ -198,6 +323,7 @@ fn review_row(r: &rusqlite::Row) -> rusqlite::Result<Review> {
         first_opened: r.get(10)?,
         last_opened: r.get(11)?,
         archived: r.get(12)?,
+        open_notes: r.get::<_, i64>(13)? as usize,
     })
 }
 
@@ -267,6 +393,39 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn notes_with_and_without_anchor() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("sen.db")).unwrap();
+        let r = s.open_review(&opened("a", "h", 1)).unwrap();
+        let other = s.open_review(&opened("b", "h", 1)).unwrap();
+        let anchor = Anchor {
+            commit: "c".into(),
+            side: "after".into(),
+            path: "src/a.rs".into(),
+            start: 3,
+            end: 4,
+            text: "x\ny\n".into(),
+            item: Some("f".into()),
+            kind: Some("function".into()),
+            parent: None,
+        };
+        let a = s.add_note(r, "check this", Some(&anchor)).unwrap();
+        let b = s.add_note(r, "overall fine", None).unwrap();
+        assert_eq!(s.review(r).unwrap().unwrap().open_notes, 2);
+        assert!(s.update_note(r, a, None, Some("done")).unwrap());
+        assert!(!s.update_note(other, b, Some("hijack"), None).unwrap(), "only through its own review");
+        assert!(s.update_note(r, b, Some("overall good"), None).unwrap());
+        assert!(s.update_note(r, b, None, Some("gone")).is_err());
+        let notes = s.notes(r).unwrap();
+        assert_eq!(notes[0].anchor.as_ref(), Some(&anchor));
+        assert_eq!((notes[0].state.as_str(), notes[1].body.as_str()), ("done", "overall good"));
+        assert_eq!(notes[1].anchor, None);
+        assert_eq!(s.review(r).unwrap().unwrap().open_notes, 1);
+        assert!(s.delete_note(r, a).unwrap());
+        assert_eq!(s.notes(r).unwrap().len(), 1);
     }
 
     #[test]
