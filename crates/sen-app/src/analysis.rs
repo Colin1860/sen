@@ -22,6 +22,10 @@ pub struct Report {
     /// Files that cannot be shown as text, so none of their lines are accounted for.
     pub skipped: Vec<Skipped>,
     pub changes: Vec<Change>,
+    /// One id per change, same order. It depends on the change's verdict, item and the text
+    /// of its changed lines, not on line numbers: a read mark stays valid while those stay the
+    /// same, and lapses when they change.
+    pub change_ids: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -51,11 +55,14 @@ pub fn analyze(
         Some(b) => b.analyze(&pairs)?,
         None => Vec::new(),
     };
+    let changes = sen_core::account(&pairs, &claims, grouping);
+    let change_ids = change_ids(&pairs, &changes);
     Ok(Report {
         title,
         mr,
         files: raw.iter().map(file_info).collect(),
-        changes: sen_core::account(&pairs, &claims, grouping),
+        changes,
+        change_ids,
         backend: backend.map(|b| b.name().to_owned()),
         skipped,
         base,
@@ -141,4 +148,53 @@ fn file_info(c: &RawChange) -> FileInfo {
             Status::TypeChanged => "type changed",
         },
     }
+}
+
+fn change_ids(pairs: &[FilePair], changes: &[Change]) -> Vec<String> {
+    use sha2::{Digest as _, Sha256};
+    use std::collections::HashMap;
+
+    let mut before: HashMap<&std::path::Path, Vec<&str>> = HashMap::new();
+    let mut after: HashMap<&std::path::Path, Vec<&str>> = HashMap::new();
+    for p in pairs {
+        if let (Some(path), Some(t)) = (&p.old_path, &p.before) {
+            before.insert(path, t.lines().collect());
+        }
+        if let (Some(path), Some(t)) = (&p.new_path, &p.after) {
+            after.insert(path, t.lines().collect());
+        }
+    }
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    changes
+        .iter()
+        .map(|c| {
+            let mut h = Sha256::new();
+            // Fields are separated by a byte that cannot occur in text.
+            let mut put = |s: &str| {
+                h.update(s.as_bytes());
+                h.update([0xff]);
+            };
+            put(&serde_json::to_string(&c.verdict).unwrap_or_default());
+            for v in [&c.label, &c.kind, &c.parent] {
+                put(v.as_deref().unwrap_or(""));
+            }
+            for (side, regions, texts) in [("before", &c.before, &before), ("after", &c.after, &after)] {
+                for r in regions {
+                    put(side);
+                    put(&r.path.to_string_lossy());
+                    let lines = texts.get(r.path.as_path());
+                    for l in r.changed.iter().flat_map(|l| l.iter()) {
+                        put(lines.and_then(|t| t.get(l - 1)).copied().unwrap_or(""));
+                    }
+                }
+            }
+            let digest = h.finalize();
+            let id: String = digest[..12].iter().map(|b| format!("{b:02x}")).collect();
+            // Two changes with the same content (say, the same blank line removed twice) get
+            // distinct ids, numbered in order.
+            let n = seen.entry(id.clone()).or_default();
+            *n += 1;
+            if *n == 1 { id } else { format!("{id}-{n}") }
+        })
+        .collect()
 }

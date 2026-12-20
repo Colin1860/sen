@@ -12,7 +12,8 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::Body;
@@ -45,11 +46,19 @@ struct App {
     base: Oid,
     head: Oid,
     report: String,
+    change_ids: HashSet<String>,
+    saved: Option<SavedLock>,
     token: String,
     hosts: [String; 2],
 }
 
-pub fn serve(repo: Repo, report: Report, port: u16, open: bool) -> Result<()> {
+/// Where read marks are kept for this review. Without it (no store) marks last one run.
+pub struct Saved {
+    pub store: sen_store::Store,
+    pub review: i64,
+}
+
+pub fn serve(repo: Repo, report: Report, saved: Option<Saved>, port: u16, open: bool) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     rt.block_on(async move {
         let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
@@ -62,6 +71,8 @@ pub fn serve(repo: Repo, report: Report, port: u16, open: bool) -> Result<()> {
             base: report.base.clone(),
             head: report.head.clone(),
             report: serde_json::to_string(&report)?,
+            change_ids: report.change_ids.iter().cloned().collect(),
+            saved: saved.map(Mutex::new).map(SavedLock),
             token: token.clone(),
             hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
         });
@@ -74,6 +85,7 @@ pub fn serve(repo: Repo, report: Report, port: u16, open: bool) -> Result<()> {
             .route("/prefs", get(get_prefs).put(put_prefs))
             .route("/checkout", get(api_checkout))
             .route("/open", post(api_open))
+            .route("/marks", get(get_marks).post(post_mark))
             .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
         let router = Router::new()
             .nest("/api", api)
@@ -315,6 +327,54 @@ async fn api_open(State(app): State<Arc<App>>, axum::Json(req): axum::Json<OpenR
             format!("could not start `code` ({e}). In VS Code, run \"Shell Command: Install 'code' command in PATH\"."),
         )
             .into_response(),
+    }
+}
+
+struct SavedLock(Mutex<Saved>);
+
+#[derive(Serialize)]
+struct Marks {
+    /// Whether marks are kept across runs.
+    saved: bool,
+    /// Read changes of this version.
+    read: Vec<String>,
+}
+
+async fn get_marks(State(app): State<Arc<App>>) -> Response {
+    let result = blocking(move || {
+        let Some(saved) = &app.saved else { return Ok(Marks { saved: false, read: Vec::new() }) };
+        let s = saved.0.lock().map_err(|_| eyre::eyre!("store lock poisoned"))?;
+        let read = s.store.marks(s.review)?.into_iter().filter(|id| app.change_ids.contains(id)).collect();
+        Ok(Marks { saved: true, read })
+    })
+    .await;
+    match result {
+        Ok(m) => axum::Json(m).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct MarkRequest {
+    id: String,
+    read: bool,
+}
+
+async fn post_mark(State(app): State<Arc<App>>, axum::Json(req): axum::Json<MarkRequest>) -> Response {
+    if !app.change_ids.contains(&req.id) {
+        return (StatusCode::BAD_REQUEST, "no such change in this review").into_response();
+    }
+    let result = blocking(move || {
+        let Some(saved) = &app.saved else { return Ok(()) };
+        let s = saved.0.lock().map_err(|_| eyre::eyre!("store lock poisoned"))?;
+        s.store.set_mark(s.review, &req.id, req.read)?;
+        let read = s.store.marks(s.review)?.iter().filter(|id| app.change_ids.contains(*id)).count();
+        s.store.set_progress(s.review, read)
+    })
+    .await;
+    match result {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => internal(e),
     }
 }
 

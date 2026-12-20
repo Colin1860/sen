@@ -180,7 +180,7 @@ pub struct Anchor {
 
 **Re-anchoring after a push:** diff the old head against the new head with this tool's own analysis, then move each note along with its code. If the code changed, keep the note and mark it "code changed". If no unique match is found, list it as "lost" with its original snippet. Never drop a note or guess between candidates.
 
-**Reviewed marks:** each change can be ticked off. The mark holds only while its text and caveats stay the same, so a new push shows just what is new since the last look.
+**Reviewed marks:** each change can be ticked off. The mark holds only while its text and caveats stay the same, so a new push shows just what is new since the last look. (Implemented: a change's id is a hash of its verdict and caveats, its item, and the text of its changed lines, not their line numbers. Marks live in `sen.db`, `$XDG_DATA_HOME/sen/` or `~/.local/share/sen/`, mode 0600. If the store cannot be opened, the review still opens and marks last one run.)
 
 **Getting notes out:** copy one note, or export all as markdown with `path:line` and GitLab links, to paste by hand.
 

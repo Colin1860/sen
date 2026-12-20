@@ -17,6 +17,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 sen-core.workspace = true
 sen-repo.workspace = true
 sen-gitlab.workspace = true
+sen-store.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sen-backend-sem.workspace = true
@@ -25,3 +26,4 @@ tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "s
 rust-embed = "8.14.0"
 getrandom = "0.4.4"
 mime_guess = "2.0.5"
+sha2 = "0.11.3"

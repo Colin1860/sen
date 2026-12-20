@@ -15,4 +15,5 @@ serde_json = "1"
 sen-core = { path = "crates/sen-core" }
 sen-repo = { path = "crates/sen-repo" }
 sen-gitlab = { path = "crates/sen-gitlab" }
+sen-store = { path = "crates/sen-store" }
 sen-backend-sem = { path = "crates/sen-backend-sem" }

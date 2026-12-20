@@ -1,6 +1,8 @@
 <script lang="ts">
   import {
     checkout as loadCheckout,
+    marks as loadMarks,
+    setMark,
     openInEditor,
     prefs as loadPrefs,
     report as loadReport,
@@ -38,8 +40,10 @@
     if (view.kind === 'review') selected = view.change;
   }
   let wholeFile = $state(false);
-  // Read marks live in memory for now; they are stored with milestone 4.
+  // Read marks, by change index. Kept in sen's local store across runs, unless it could not
+  // be opened (`saved` false).
   let read = $state<Set<number>>(new Set());
+  let saved = $state(true);
   let finished = $state(false);
 
   // Theme: "follow the day" is resolved when the review opens, never in the middle of it.
@@ -59,7 +63,15 @@
       theme = resolve(choice);
     })
     .catch(() => {});
-  loadReport().then((r) => (report = r)).catch((e) => (error = String(e)));
+  loadReport()
+    .then(async (r) => {
+      const m = await loadMarks().catch(() => ({ saved: false, read: [] as string[] }));
+      const ids = new Set(m.read);
+      read = new Set(r.change_ids.flatMap((id, i) => (ids.has(id) ? [i] : [])));
+      saved = m.saved;
+      report = r;
+    })
+    .catch((e) => (error = String(e)));
 
   // Your own checkout, for "Open in VS Code". Checked again when you come back to the tab,
   // since you may have switched branches meanwhile.
@@ -69,12 +81,15 @@
 
   let notice = $state<string | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  async function edit(path: string, line: number) {
-    const err = await openInEditor(path, line);
-    if (!err) return;
-    notice = err;
+  function showNotice(text: string) {
+    notice = text;
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => (notice = null), 8000);
+  }
+
+  async function edit(path: string, line: number) {
+    const err = await openInEditor(path, line);
+    if (err) showNotice(err);
   }
 
   function chooseTheme(c: ThemeChoice) {
@@ -121,6 +136,7 @@
     const marking = !s.has(i);
     marking ? s.add(i) : s.delete(i);
     read = s;
+    if (report) setMark(report.change_ids[i], marking).catch((e) => showNotice(String(e)));
     if (!marking) return;
     if (s.size === total) {
       finished = true;
@@ -133,6 +149,7 @@
   }
 
   function reviewAgain() {
+    if (report) for (const i of read) setMark(report.change_ids[i], false).catch((e) => showNotice(String(e)));
     read = new Set();
     finished = false;
     if (ordered[0]) select(ordered[0][1]);
@@ -190,7 +207,9 @@
         <div style:width={`${(read.size / total) * 100}%`}></div>
       </div>
     {/if}
-    <p class="progress">{read.size} of {total} read</p>
+    <p class="progress" title={saved ? 'Kept for next time' : 'Not saved: sen could not open its store'}>
+      {read.size} of {total} read{saved ? '' : ' (not saved)'}
+    </p>
   {/if}
   {#if report && view.kind === 'review'}
     <button class="pill" onclick={() => browse('head')}>Browse files</button>

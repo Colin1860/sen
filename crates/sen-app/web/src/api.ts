@@ -44,6 +44,8 @@ export type Report = {
   backend: string | null;
   skipped: { path: string; reason: string }[];
   changes: Change[];
+  /** One id per change, same order; read marks are kept by these. */
+  change_ids: string[];
 };
 export type Rev = 'base' | 'head';
 export type GrepHit = { path: string; line: number; text: string };
@@ -109,4 +111,19 @@ export async function openInEditor(path: string, line: number): Promise<string |
     body: JSON.stringify({ path, line }),
   });
   return res.ok ? null : await res.text();
+}
+
+export type Marks = { saved: boolean; read: string[] };
+
+export async function marks(): Promise<Marks> {
+  return (await get('marks')).json();
+}
+
+export async function setMark(id: string, read: boolean): Promise<void> {
+  const res = await fetch('./api/marks', {
+    method: 'POST',
+    headers: { 'x-sen-token': token, 'content-type': 'application/json' },
+    body: JSON.stringify({ id, read }),
+  });
+  if (!res.ok) throw new Error(`saving read mark: ${res.status} ${await res.text()}`);
 }

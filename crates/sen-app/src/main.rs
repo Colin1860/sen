@@ -91,9 +91,44 @@ fn main() -> Result<()> {
     } else if cli.text {
         print_summary(&report);
     } else {
-        server::serve(repo, report, cli.port, !cli.no_open)?;
+        let key = match (&report.mr, &cli.range) {
+            (Some(mr), _) => format!("mr:{}", mr.web_url),
+            (None, Some(range)) => format!("range:{}:{range}", repo.root().display()),
+            (None, None) => unreachable!(),
+        };
+        let saved = remember(&repo, &report, &key);
+        server::serve(repo, report, saved, cli.port, !cli.no_open)?;
     }
     Ok(())
+}
+
+/// Records the review in sen's local store. If the store cannot be used, the review still
+/// opens; read marks then last only this run.
+fn remember(repo: &Repo, report: &Report, key: &str) -> Option<server::Saved> {
+    let attempt = || -> Result<server::Saved> {
+        let store = sen_store::Store::open_default()?;
+        let repo_path = repo.root().display().to_string();
+        let review = store.open_review(&sen_store::Opened {
+            key,
+            kind: if report.mr.is_some() { "mr" } else { "range" },
+            title: &report.title,
+            repo: &repo_path,
+            url: report.mr.as_ref().map(|m| m.web_url.as_str()),
+            base: &report.base,
+            head: &report.head,
+            total: report.changes.len(),
+        })?;
+        let read = store.marks(review)?.iter().filter(|id| report.change_ids.contains(id)).count();
+        store.set_progress(review, read)?;
+        Ok(server::Saved { store, review })
+    };
+    match attempt() {
+        Ok(saved) => Some(saved),
+        Err(e) => {
+            eprintln!("warning: read marks will not be saved: {e:#}");
+            None
+        }
+    }
 }
 
 /// Asks GitLab which commits the merge request compares, and fetches them into the local
