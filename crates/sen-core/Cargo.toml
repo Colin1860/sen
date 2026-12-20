@@ -1,0 +1,8 @@
+[package]
+name = "sen-core"
+description = "Analysis core: model, accounting, checks. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false

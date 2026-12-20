@@ -1,0 +1,8 @@
+[package]
+name = "sen-backend-sem"
+description = "Backend adapter for sem-core. The only crate that may use sem_core types."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
