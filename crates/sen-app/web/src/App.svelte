@@ -4,6 +4,7 @@
   import {
     checkout as loadCheckout,
     clearCache,
+    definition,
     marks as loadMarks,
     openInEditor,
     openReview,
@@ -12,6 +13,8 @@
     savePrefs,
     setMark,
     type Checkout,
+    type Definition,
+    type ItemRef,
     type Note,
     type Report,
     type Rev,
@@ -19,6 +22,7 @@
   import Browser from './Browser.svelte';
   import ChangeList from './ChangeList.svelte';
   import ChangeView from './ChangeView.svelte';
+  import DefinitionPicker from './DefinitionPicker.svelte';
   import Header from './Header.svelte';
   import Home from './Home.svelte';
   import Toast from './Toast.svelte';
@@ -27,7 +31,7 @@
   import * as nav from './nav';
   import { placed, sideOf } from './notes';
   import { notes } from './notes.svelte';
-  import { reportError } from './notice.svelte';
+  import { reportError, showNotice } from './notice.svelte';
   import { inOrder } from './review';
   import { apply, resolve, type Theme, type ThemeChoice } from './themes';
 
@@ -183,6 +187,34 @@
     if (ordered[0]) select(ordered[0][1]);
   }
 
+  /** Definitions to choose from: several, or found by name only. */
+  let choices = $state<{ rev: Rev; name: string; def: Definition } | null>(null);
+
+  /** Jumps only to a resolved definition; lists the rest. */
+  async function goToDefinition(rev: Rev, path: string, line: number, name: string) {
+    choices = null;
+    let def: Definition;
+    try {
+      def = await definition(rev, path, line, name);
+    } catch (e) {
+      showNotice(`Could not look up ${name}: ${e}`);
+      return;
+    }
+    const [only] = def.targets;
+    if (def.found === 'exact' && only) browse(rev, only.path, only.start);
+    else if (def.found === 'external') showNotice(`${name} is defined outside this repository.`);
+    else if (def.found === 'nothing' && def.why === 'runtime value') showNotice(`${name} is a local variable or parameter.`);
+    else if (def.found === 'nothing')
+      showNotice(`No definition of ${name} in this repository${def.why ? `; sen could not resolve it (${def.why})` : ''}.`);
+    else choices = { rev, name, def };
+  }
+
+  function pick(t: ItemRef) {
+    const rev = choices?.rev ?? 'head';
+    choices = null;
+    browse(rev, t.path, t.start);
+  }
+
   /** The change showing a note's code, else the file in the browser. */
   function show(n: Note) {
     const p = placed(n);
@@ -237,6 +269,9 @@
   onquiet={toggleQuiet}
 />
 <Toast />
+{#if choices}
+  <DefinitionPicker name={choices.name} def={choices.def} onpick={pick} onclose={() => (choices = null)} />
+{/if}
 
 {#if error}
   <p class="message">Could not load the review: {error}</p>
@@ -256,6 +291,7 @@
     onback={() => navigate({ kind: 'review', change: selected })}
     {checkout}
     onedit={edit}
+    ondefinition={goToDefinition}
   />
 {:else if total === 0}
   <p class="message">Nothing changed between these commits.</p>
@@ -288,6 +324,7 @@
         ontoggleread={() => toggleRead(selected)}
         onbrowse={browse}
         onedit={edit}
+        ondefinition={goToDefinition}
       />
     {/if}
   </div>

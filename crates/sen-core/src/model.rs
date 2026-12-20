@@ -243,4 +243,14 @@ pub trait Backend: Send + Sync {
     fn items(&self, _path: &str, _text: &str) -> Vec<Item> {
         Vec::new()
     }
+    /// Items and reference sites of one whole version, for callers and go to definition.
+    /// `files`: path and text of every file. `root`: a directory holding the version's build
+    /// manifests (`Cargo.toml`) at their paths, nothing else. `None` if the backend cannot.
+    fn index(&self, _files: &[(String, String)], _root: &std::path::Path) -> Option<crate::nav::CodeIndex> {
+        None
+    }
+    /// Whether `index` uses this file, so that only those are read.
+    fn can_index(&self, _path: &str) -> bool {
+        false
+    }
 }

@@ -177,3 +177,37 @@ export const addNote = (body: string, at: NoteLines | null) => act('POST', 'note
 export const updateNote = (id: number, change: { body?: string; state?: 'open' | 'done' }) =>
   act('PUT', `notes/${id}`, change);
 export const deleteNote = (id: number) => act('DELETE', `notes/${id}`);
+
+// Who uses a change's item, and how often it changed before.
+
+export type ItemRef = { name: string; kind: string; parent: string | null; path: string; start: number; end: number };
+export type How = 'calls' | 'may_call' | 'through_trait' | 'mentions' | 'possibly';
+export type Use = {
+  item: ItemRef | null;
+  path: string;
+  lines: number[];
+  how: How;
+  /** There on both sides, only after (the change adds it), or only before. */
+  status: 'kept' | 'new' | 'gone';
+  rev: Rev;
+};
+export type Impact = {
+  before: ItemRef | null;
+  after: ItemRef | null;
+  users: Use[];
+  reach: { count: number; truncated: boolean; depth: number; items: [ItemRef, number][] } | null;
+  coverage: { unresolved: number; calls: number } | null;
+};
+export const impact = (change: string) => readJson<{ available: boolean; impact: Impact | null }>('impact', { change });
+
+export type Churn = { commits: number; latest: number[]; looked_at: number; truncated: boolean; since: number };
+export const churn = (change: string) => readJson<Churn | null>('churn', { change });
+
+export type Definition = {
+  found: 'exact' | 'one_of' | 'by_name' | 'external' | 'nothing';
+  why: string | null;
+  targets: ItemRef[];
+  truncated: boolean;
+};
+export const definition = (rev: Rev, path: string, line: number, name: string) =>
+  readJson<Definition>('definition', { rev, path, line: String(line), name });

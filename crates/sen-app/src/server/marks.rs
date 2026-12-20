@@ -27,7 +27,7 @@ async fn list(State(app): State<Arc<App>>) -> ApiResult<Json<Marks>> {
     let cur = app.current()?;
     let marks = blocking(move || {
         let Some(review) = cur.review else { return Ok(Marks { saved: false, read: Vec::new() }) };
-        let read = app.store()?.marks(review)?.into_iter().filter(|id| cur.change_ids.contains(id)).collect();
+        let read = app.store()?.marks(review)?.into_iter().filter(|id| cur.changes.contains_key(id)).collect();
         Ok(Marks { saved: true, read })
     })
     .await?;
@@ -42,7 +42,7 @@ struct MarkRequest {
 
 async fn set(State(app): State<Arc<App>>, Json(req): Json<MarkRequest>) -> ApiResult<StatusCode> {
     let cur = app.current()?;
-    if !cur.change_ids.contains(&req.id) {
+    if !cur.changes.contains_key(&req.id) {
         return Err(ApiError::bad("no such change in this review"));
     }
     blocking(move || {
@@ -50,7 +50,7 @@ async fn set(State(app): State<Arc<App>>, Json(req): Json<MarkRequest>) -> ApiRe
         let Some(review) = cur.review else { return Ok(()) };
         let store = app.store()?;
         store.set_mark(review, &req.id, req.read)?;
-        let read = store.marks(review)?.iter().filter(|id| cur.change_ids.contains(*id)).count();
+        let read = store.marks(review)?.iter().filter(|id| cur.changes.contains_key(*id)).count();
         Ok(store.set_progress(review, read)?)
     })
     .await?;

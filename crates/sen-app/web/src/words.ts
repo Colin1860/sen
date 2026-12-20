@@ -1,5 +1,5 @@
 // How changes are described. Facts stay plain; whimsy lives elsewhere.
-import type { Caveat, Change, Evidence, Region } from './api';
+import type { Caveat, Change, Churn, Evidence, How, Region } from './api';
 
 export type Group = 'reading' | 'moved' | 'looks';
 
@@ -183,3 +183,23 @@ function caveatFacts(k: Caveat): Fact[] {
 
 /** "line 3" or "lines 3–5". */
 export const lineRange = (start: number, end: number) => (start === end ? `line ${start}` : `lines ${start}–${end}`);
+
+const day = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** How often the item changed before this review, as a fact. */
+export function churnFact(c: Churn): Fact {
+  const months = Math.round((Date.now() / 1000 - c.since) / (30.4 * 86400));
+  const period = `in the last ${months} months`;
+  if (c.commits === 0) return { head: 'History', text: `Not changed ${period} before this review.` };
+  const times = c.commits === 1 ? 'once' : c.commits === 2 ? 'twice' : `${c.commits} times`;
+  const more = c.truncated ? ` sen looked at the latest ${c.looked_at} commits of the file only.` : '';
+  return { head: 'History', text: `Changed ${times} ${period} before this review, last on ${day(c.latest[0])}.${more}` };
+}
+
+export const HOW_WORD: Record<How, string> = {
+  calls: 'calls it',
+  may_call: 'calls it or a twin',
+  through_trait: 'calls it through a trait',
+  mentions: 'names it',
+  possibly: 'calls something of this name',
+};

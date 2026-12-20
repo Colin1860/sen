@@ -128,7 +128,18 @@ pub enum Precision { ByName, Resolved }
 
 Useful on a changed function: its callers, marked as "also changed in this MR" or "not changed". An unchanged caller of a function whose signature or behaviour changed is often the thing to check.
 
-**Impact: what a change can reach.** sem-core 0.30.1 already has the parts. Read in its source; not yet run on our fixtures.
+**Implemented (milestone 4):** "Who uses it" under each change, and go to definition with F12 or ⌘-click in every code view.
+
+- The index of a version comes from sem-core's exact-or-unknown call graph (`calls::site_answers` and `dispatch_answers`), not from `EntityGraph`: it answers each reference site with its definitions, "external" or "unknown, because …", and takes file text, so files are read from git. Only `Cargo.toml` files are written, to `~/.cache/sen/manifests/<commit>`, because sem-core reads crate names from them. Nothing runs.
+- The model is backend-neutral (`sen_core::nav::CodeIndex`): items, sites with their answer, trait dispatch pairs and unresolved counts by reason. `users`, `reach` and `find` work on it, so another backend only has to build an index (`Backend::index`).
+- Built for a version the first time callers or a definition are asked for, then kept while the review is open. On sguaba (≈ 2,600 call sites) that takes about 0.2 s.
+- Callers are compared before and after by the calling item: "New" where the MR adds the call, "No longer" where it removes it. A deleted item shows who called it before.
+- Unresolved calls with the item's name are listed apart as "Same name, not resolved". The share of unresolved calls in the version is always shown under the list (21 % on sguaba).
+- Reach: items that reach the change through calls, up to 4 steps, nearest first.
+- Go to definition jumps only to a resolved target. Several targets (a `#[cfg]` twin), or a search by name after an unresolved site, give a list to choose from; external names and locals say so.
+- Churn is a fact: commits on the base version in the last 6 months that changed the item's text (merges left out, renames of the file not followed).
+
+**Impact: what a change can reach.** The plan before implementation, kept for what is still to do (public items and tests among the reach, ordering by "changed in this MR"):
 
 - `EntityGraph` (`parser/graph.rs`): edges between entities, typed `calls`, `typeref`, `imports`, `refs` (a function used as a value) and `dispatch` (a trait method to each impl). `get_dependents` gives direct callers and users, `get_dependencies` what an item uses. `impact_analysis_bounded(id, depth)` gives transitive dependents with their distance, and `test_impact` the tests that reach an item.
 - Its call graph (`parser/calls`, Rust, Python and Go) is **exact or unknown**. A call binds to the definitions it can reach, is external, or is unknown with a reason. It never guesses by name, unlike stage 1 above, so it sits between "by name" and rust-analyzer.
@@ -145,6 +156,17 @@ What sen shows with it, per change that needs reading:
 
 - sem-core's `hotspot.rs` means *churn*: how often an item changed in git history and by how many people. Cheap, and it fits as a fact: "changed in 14 of the last 200 commits, by 5 people".
 - A *hot path* at runtime (what runs most, or most expensively) is what matters most here, but it is not in sem-core. Statically, the closest thing is reach from entry points the user names (for example the real-time functions of milestone 6). Real numbers need a profile, which belongs with the runtime passes in "Later".
+
+**Type hints, as in an IDE.** Show the inferred types of `let` bindings, closure parameters and chained calls next to the code, as Monaco inlay hints. Both versions get them, so "this now returns `Option<&T>`, not `&T`" is visible in the diff. Feasibility:
+
+- **Only rust-analyzer gives real types.** sem-core's call graph infers receiver types well enough to bind method calls, but that is internal and partial: no generics resolved through traits, no closures, no macro output. Hints that are sometimes wrong are worse than none, so it is not a source.
+- **How:** rust-analyzer as a language server (`textDocument/inlayHint`), started by sen on a full export of the version in the cache: `git archive` of the commit, one folder per commit, never the checkout. Monaco already has an inlay hints provider; the page asks `/api/hints?rev&path&lines` for the lines on screen.
+- **Safety:** rust-analyzer runs `cargo metadata` and, unless told not to, build scripts and proc macros, which is code from the MR. sen starts it with build scripts, proc macros and check on save turned off, `cargo` offline, and no GitLab token in its environment. The cost: types produced by derives, attribute macros or `build.rs` output show as unknown (`{unknown}` hints are hidden, never guessed). Turning proc macros on is a separate opt-in with a warning, like the codegen views.
+- **Dependencies:** types from crates.io need their sources. Offline, rust-analyzer uses what is in `~/.cargo/registry`; a dependency missing there gives unknown types until the user fetches it. sen does not download on its own.
+- **Cost:** seconds to a minute to load a workspace, hundreds of MB to a few GB of memory, per version. So: off by default, started on the first "Show types" in a review, one server per version, stopped when the review is closed or sen exits.
+- **Same engine, more for free:** once rust-analyzer runs, resolved go to definition and find references (stage 2 above) and hover docs come with it. Rust only; Python could use a type checker the same way later.
+
+Verdict: feasible, a medium-sized piece of work, mainly managing rust-analyzer's process and export folders. It belongs with milestone 9, and it makes that milestone worth doing even with "Open in VS Code".
 
 **Open in VS Code** is the way out for deeper digging. Every code view has the button; it opens the current file and line.
 
@@ -548,12 +570,12 @@ If the sandbox cannot be started from outside, either run `sen` inside it and fo
 1. **Done.** `sen --range A..B --json` on a local repo: list changed files, mark all lines `Unexplained`. `A...B` compares the merge base with B. Binary files and submodules are listed as skipped.
 2. **Done.** Accounting, `Backend` trait, `sem-core` adapter with pooled entities, and the Rust check. Report moved, cosmetic, renamed and unexplained lines. Also `--group item|hunk` and `--backend sem|none`.
 3. **Done.** Minimal web UI: grouped changes, each as a whole item before/after, plus browsing and searching any file at both versions. Add `sen <MR url>` and the "Open in VS Code" button. All three themes, the picker and quiet mode are in.
-4. Notes and reviewed marks, with re-anchoring, and go to definition / callers by name. Callers and reach come from sem-core's `EntityGraph` where it resolves them (see "Impact"), by name otherwise. Also the review history and dashboard, and churn per item as a fact. **This is the version to use on real MRs.**
+4. **Done.** Notes and reviewed marks, with re-anchoring, and go to definition / callers by name. Callers and reach come from sem-core's `EntityGraph` where it resolves them (see "Impact"), by name otherwise. Also the review history and dashboard, and churn per item as a fact. **This is the version to use on real MRs.**
 5. Effects engine, for one crate on the host target, with before/after. Locks step 1 first, then system calls, panics and allocations on the same call graph.
 6. Locks steps 2 and 3: work done under a lock, then lock order. Add the list of real-time functions, and the target that ships.
 7. Assembly panel. Reuses the build and caching from milestone 5.
 8. YAML, Nix and Python checks.
-9. Optional: resolved navigation through rust-analyzer. Skip it if "Open in VS Code" covers the need.
+9. rust-analyzer on an export of each version, opt-in: type hints in the code views (see "Type hints"), then resolved go to definition and references.
 10. Statement matching across functions, for extracted and inlined code. Most likely the first reason to write a custom backend.
 11. LLM summaries.
 

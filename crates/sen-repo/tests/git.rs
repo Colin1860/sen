@@ -144,3 +144,37 @@ fn fetches_objects_without_writing_refs() {
     assert!(repo.fetch_objects("--upload-pack=x", &["main"]).is_err());
     assert!(repo.fetch_objects("origin", &["main:refs/heads/evil"]).is_err());
 }
+
+#[test]
+fn blobs_at_and_history_of_a_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    git(d, &["init", "-q"]);
+    std::fs::create_dir(d.join("src")).unwrap();
+    std::fs::write(d.join("src/a.rs"), "1\n").unwrap();
+    std::fs::write(d.join("b.txt"), "b\n").unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "one"]);
+    std::fs::write(d.join("src/a.rs"), "2\n").unwrap();
+    git(d, &["commit", "-qam", "two"]);
+    std::fs::write(d.join("b.txt"), "c\n").unwrap();
+    git(d, &["commit", "-qam", "three"]);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("b.txt", d.join("link")).unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-qm", "four"]);
+
+    let repo = Repo::open(d).unwrap();
+    let head = repo.resolve("HEAD").unwrap();
+    let files = repo.blobs_at(&head).unwrap();
+    let paths: Vec<&str> = files.iter().map(|(p, _)| p.to_str().unwrap()).collect();
+    assert_eq!(paths, ["b.txt", "src/a.rs"], "symlinks are left out");
+    assert_eq!(repo.blobs(&[files[1].1.clone()]).unwrap(), [b"2\n".to_vec()]);
+
+    let hist = repo.history("HEAD", Path::new("src/a.rs"), 0, 10).unwrap();
+    assert_eq!(hist.len(), 2);
+    assert_eq!(hist[0].0, repo.resolve("HEAD~2").unwrap(), "newest first");
+    let tomorrow = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + 86_400;
+    assert!(repo.history("HEAD", Path::new("src/a.rs"), tomorrow, 10).unwrap().is_empty());
+    assert_eq!(repo.history("HEAD", Path::new("src/a.rs"), 0, 1).unwrap().len(), 1);
+}

@@ -16,11 +16,17 @@ const TOKEN: &str = "test-token";
 const HOST: &str = "127.0.0.1:9";
 
 fn app(store: Option<sen_store::Store>, current: Option<Current>) -> Arc<App> {
+    // Nothing here builds an index; a folder that is never created.
+    app_with_cache(store, current, Path::new("/nonexistent/sen-cache"))
+}
+
+fn app_with_cache(store: Option<sen_store::Store>, current: Option<Current>, cache: &Path) -> Arc<App> {
     Arc::new(App {
         token: TOKEN.into(),
         hosts: [HOST.into(), "localhost:9".into()],
         store: store.map(Mutex::new),
         opts: Options { backend: Some(Arc::new(sen_backend_sem::SemCore::new())), grouping: Default::default() },
+        cache: cache.to_owned(),
         current: RwLock::new(current.map(Arc::new)),
     })
 }
@@ -124,7 +130,7 @@ async fn files_stay_inside_the_repository() {
 async fn marks_only_for_changes_of_this_review() {
     let dir = tempfile::tempdir().unwrap();
     let (store, cur) = review(dir.path());
-    let id = cur.change_ids.iter().next().unwrap().clone();
+    let id = cur.changes.keys().next().unwrap().clone();
     let app = app(Some(store), Some(cur));
     let (status, _) = call(&app, "POST", "/api/marks", Some(json!({ "id": "nope", "read": true }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -190,4 +196,58 @@ fn only_plain_relative_paths() {
     assert!(!is_repo_relative(Path::new("/etc/passwd")));
     assert!(!is_repo_relative(Path::new("src/../x")));
     assert!(!is_repo_relative(Path::new("")));
+}
+
+#[tokio::test]
+async fn callers_and_definitions() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    std::fs::create_dir_all(repo_dir.join("src")).unwrap();
+    git(&repo_dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo_dir.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+    std::fs::write(repo_dir.join("src/lib.rs"), "mod a;\nmod b;\n").unwrap();
+    std::fs::write(repo_dir.join("src/a.rs"), "pub fn a() -> u8 {\n    1\n}\n").unwrap();
+    std::fs::write(repo_dir.join("src/b.rs"), "fn old() -> u8 {\n    crate::a::a()\n}\n").unwrap();
+    git(&repo_dir, &["add", "."]);
+    git(&repo_dir, &["commit", "-qm", "one"]);
+    std::fs::write(repo_dir.join("src/a.rs"), "pub fn a() -> u8 {\n    2\n}\n").unwrap();
+    std::fs::write(repo_dir.join("src/b.rs"), "fn new() -> u8 {\n    crate::a::a()\n}\n").unwrap();
+    git(&repo_dir, &["commit", "-qam", "two"]);
+
+    let repo = session::open_repo(&repo_dir).unwrap();
+    let opts = Options { backend: Some(Arc::new(sen_backend_sem::SemCore::new())), grouping: Default::default() };
+    let report = session::analyze(&repo, &Target::Range("HEAD~1..HEAD".into()), &opts).unwrap();
+    let id = report
+        .change_ids
+        .iter()
+        .zip(&report.changes)
+        .find(|(_, c)| c.label.as_deref() == Some("a"))
+        .map(|(id, _)| id.clone())
+        .expect("a change of fn a");
+    let app = app_with_cache(None, Some(Current::new(repo, &report, None).unwrap()), &dir.path().join("cache"));
+
+    let (status, body) = call(&app, "GET", &format!("/api/impact?change={id}"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["available"], true);
+    let users: Vec<(String, String)> = v["impact"]["users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| (u["item"]["name"].as_str().unwrap().to_owned(), u["status"].as_str().unwrap().to_owned()))
+        .collect();
+    assert_eq!(users, [("new".to_owned(), "new".to_owned()), ("old".to_owned(), "gone".to_owned())]);
+
+    let (status, body) = call(&app, "GET", "/api/definition?rev=head&path=src/b.rs&line=2&name=a", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!((v["found"].as_str(), v["targets"][0]["path"].as_str()), (Some("exact"), Some("src/a.rs")));
+
+    let (status, body) = call(&app, "GET", &format!("/api/churn?change={id}"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["commits"], 1, "{body}");
+
+    assert_eq!(call(&app, "GET", "/api/impact?change=nope", None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&app, "GET", "/api/definition?rev=head&path=..%2Fx&line=1&name=a", None).await.0, StatusCode::BAD_REQUEST);
 }

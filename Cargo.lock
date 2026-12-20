@@ -1347,6 +1347,7 @@ dependencies = [
  "proc-macro2",
  "sem-core",
  "sen-core",
+ "tempfile",
 ]
 
 [[package]]

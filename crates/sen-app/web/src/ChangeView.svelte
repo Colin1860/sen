@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { Change, Checkout, NoteLines, Report, Rev } from './api';
+  import { churn, type Change, type Checkout, type Churn, type NoteLines, type Report, type Rev } from './api';
+  import ImpactSection from './ImpactSection.svelte';
   import CheckoutNote from './CheckoutNote.svelte';
   import NoteCard from './NoteCard.svelte';
   import NoteComposer from './NoteComposer.svelte';
@@ -8,7 +9,7 @@
   import { notes } from './notes.svelte';
   import { crosses, sameCode } from './review';
   import type { Theme } from './themes';
-  import { facts, fileName, headline, lineRange } from './words';
+  import { churnFact, facts, fileName, headline, lineRange } from './words';
 
   type Props = {
     report: Report;
@@ -23,6 +24,7 @@
     ontoggleread: () => void;
     onbrowse: (rev: Rev, path: string, line: number) => void;
     onedit: (path: string, line: number) => void;
+    ondefinition: (rev: Rev, path: string, line: number, name: string) => void;
   };
   let p: Props = $props();
 
@@ -34,6 +36,19 @@
   const crossing = $derived(crosses(p.change) && !p.quiet);
   const mine = $derived(notes.of(p.index));
   const draftAt = $derived(notes.draft?.at ?? null);
+  const id = $derived(p.report.change_ids[p.index]);
+  // How often the item changed before: a fact, cheap enough to ask for every change.
+  let history = $state<Churn | null>(null);
+  $effect(() => {
+    const asked = id;
+    history = null;
+    churn(asked)
+      .then((c) => {
+        if (asked === id) history = c;
+      })
+      .catch(() => {});
+  });
+  const historyFact = $derived(history ? churnFact(history) : null);
   const where = (at: NoteLines) =>
     `${at.side === 'base' ? 'Before' : 'After'}, ${fileName(at.path)} ${lineRange(at.start, at.end)}`;
 </script>
@@ -67,6 +82,7 @@
               onedit={s.rev === 'head' ? () => p.onedit(r.path, (r.changed[0] ?? r.item).start) : undefined}
               noted={notedLines(notes.list, r, s.rev, p.wholeFile)}
               onnote={(l) => notes.start({ side: s.rev, path: r.path, ...l })}
+              ondefinition={(line, name) => p.ondefinition(s.rev, r.path, line, name)}
             />
           {/each}
         </div>
@@ -95,9 +111,16 @@
     {#each facts(p.change) as f}
       <div class="fact"><b>{f.head}</b><span>{f.text}</span></div>
     {/each}
+    {#if historyFact}
+      <div class="fact"><b>{historyFact.head}</b><span>{historyFact.text}</span></div>
+    {/if}
   </section>
+
+  {#if p.change.label}
+    <ImpactSection {id} onbrowse={p.onbrowse} />
+  {/if}
   <p class="keys">
-    j / k next and previous · f item or whole file ({p.wholeFile ? 'whole file' : 'item'}) · m mark as read · n note · b browse files
+    j / k next and previous · f item or whole file ({p.wholeFile ? 'whole file' : 'item'}) · m mark as read · n note · b browse files · F12 or ⌘-click a name: its definition
   </p>
 </main>
 

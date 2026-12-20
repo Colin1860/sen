@@ -16,8 +16,9 @@
     noted?: Lines[];
     /** Write a note on these file lines. */
     onnote?: (lines: Lines) => void;
+    ondefinition?: (line: number, name: string) => void;
   };
-  let { region, rev, caption, tone, wholeFile, onopen, onedit, noted = [], onnote }: Props = $props();
+  let { region, rev, caption, tone, wholeFile, onopen, onedit, noted = [], onnote, ondefinition }: Props = $props();
 
   // The lines selected in the code; without a selection a note goes on the first changed
   // lines, or else the whole item.
@@ -53,7 +54,7 @@
     <p class="note">This file does not exist at {rev}.</p>
   {:else}
     {#key `${region.path}:${view.firstLine}:${wholeFile}`}
-      <CodePane path={region.path} text={view.text} firstLine={view.firstLine} highlights={region.changed} {tone} {noted} onselect={(l) => (selection = l)} onnote={onnote ? note : undefined} />
+      <CodePane path={region.path} text={view.text} firstLine={view.firstLine} highlights={region.changed} {tone} {noted} onselect={(l) => (selection = l)} onnote={onnote ? note : undefined} {ondefinition} />
     {/key}
   {/if}
 </section>

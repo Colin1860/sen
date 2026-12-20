@@ -21,8 +21,10 @@
     onselect?: (lines: Lines | null) => void;
     /** `n` pressed in the code: write a note on the selection. */
     onnote?: () => void;
+    /** Go to the definition of the name at this file line (F12, or Cmd/Ctrl-click). */
+    ondefinition?: (line: number, name: string) => void;
   };
-  let { path, text, firstLine, highlights, tone, fill = false, target, noted = [], onselect, onnote }: Props = $props();
+  let { path, text, firstLine, highlights, tone, fill = false, target, noted = [], onselect, onnote, ondefinition }: Props = $props();
 
   let host: HTMLDivElement;
   let editor: monaco.editor.IStandaloneCodeEditor | undefined;
@@ -58,6 +60,16 @@
       onselect?.({ start: s.startLineNumber + firstLine - 1, end: endLine + firstLine - 1 });
     });
     if (onnote) editor.addCommand(monaco.KeyCode.KeyN, () => onnote!());
+    if (ondefinition) {
+      const goTo = (pos: monaco.IPosition | null) => {
+        const word = pos && editor!.getModel()?.getWordAtPosition(pos);
+        if (word) ondefinition(pos.lineNumber + firstLine - 1, word.word);
+      };
+      editor.addCommand(monaco.KeyCode.F12, () => goTo(editor!.getPosition()));
+      editor.onMouseDown((e) => {
+        if ((e.event.metaKey || e.event.ctrlKey) && e.target.position) goTo(e.target.position);
+      });
+    }
     decorations = editor.createDecorationsCollection();
     const fit = () => {
       if (fill) return;

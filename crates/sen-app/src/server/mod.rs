@@ -14,6 +14,7 @@
 
 mod editor;
 mod error;
+mod impact;
 mod marks;
 mod notes;
 mod prefs;
@@ -22,10 +23,10 @@ mod reviews;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::{Component, Path};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 
 use axum::Router;
 use axum::body::Body;
@@ -56,6 +57,8 @@ struct App {
     hosts: [String; 2],
     store: Option<Mutex<sen_store::Store>>,
     opts: Options,
+    /// sen's cache folder.
+    cache: PathBuf,
     /// The review on screen; the dashboard can switch it.
     current: RwLock<Option<Arc<Current>>>,
 }
@@ -66,9 +69,13 @@ pub struct Current {
     base: Oid,
     head: Oid,
     report: String,
-    change_ids: HashSet<String>,
+    /// The report's changes by id.
+    changes: HashMap<String, sen_core::Change>,
     /// Its id in the store, if it is saved there.
     review: Option<i64>,
+    /// Each version's index for callers and definitions, built the first time it is asked
+    /// for: `[base, head]`. `Err` keeps a failure's message, so it is not retried each time.
+    indexes: [OnceLock<Result<Option<Arc<sen_core::nav::CodeIndex>>, String>>; 2],
 }
 
 impl Current {
@@ -78,8 +85,9 @@ impl Current {
             base: report.base.clone(),
             head: report.head.clone(),
             report: serde_json::to_string(report)?,
-            change_ids: report.change_ids.iter().cloned().collect(),
+            changes: report.change_ids.iter().cloned().zip(report.changes.iter().cloned()).collect(),
             review,
+            indexes: Default::default(),
         })
     }
 
@@ -143,6 +151,7 @@ pub fn serve(start: Startup, port: u16, open: bool) -> Result<()> {
             hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
             store: start.store.map(Mutex::new),
             opts: start.opts,
+            cache: crate::impact::cache_dir()?,
             current: RwLock::new(start.first.map(Arc::new)),
         };
 
@@ -170,6 +179,7 @@ fn router(app: Arc<App>) -> Router {
         .merge(marks::routes())
         .merge(reviews::routes())
         .merge(notes::routes())
+        .merge(impact::routes())
         .merge(prefs::routes())
         .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
     Router::new()

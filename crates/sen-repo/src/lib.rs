@@ -155,6 +155,53 @@ impl Repo {
         Ok(paths)
     }
 
+    /// Regular files at a commit with their blob ids, sorted by path. Submodules and
+    /// symlinks are left out.
+    pub fn blobs_at(&self, commit: &Oid) -> Result<Vec<(PathBuf, Oid)>> {
+        let out = self.git(&["ls-tree", "-r", "-z", "--full-tree", "--end-of-options", commit])?;
+        let mut files = Vec::new();
+        for entry in out.split(|&b| b == 0).filter(|e| !e.is_empty()) {
+            // <mode> SP <type> SP <oid> TAB <path>
+            let Some(tab) = entry.iter().position(|&b| b == b'\t') else { continue };
+            let meta = String::from_utf8_lossy(&entry[..tab]);
+            let parts: Vec<&str> = meta.split(' ').collect();
+            if let [mode, "blob", oid] = parts.as_slice()
+                && mode.starts_with("100")
+            {
+                files.push((path_from_bytes(&entry[tab + 1..]), (*oid).to_owned()));
+            }
+        }
+        files.sort();
+        Ok(files)
+    }
+
+    /// Commits reachable from `rev` that changed `path`, newest first, committed at or after
+    /// `since` (Unix seconds): id and commit time. Merges are left out, so each change is
+    /// counted once, where it was made. At most `limit`.
+    pub fn history(&self, rev: &str, path: &Path, since: i64, limit: usize) -> Result<Vec<(Oid, i64)>> {
+        let path = path.to_str().ok_or_eyre("path is not UTF-8")?;
+        let out = self.git(&[
+            "log",
+            "--no-merges",
+            "--format=%H %ct",
+            // Git reads `@0` as no date at all and then matches nothing.
+            &format!("--since=@{}", since.max(1)),
+            &format!("--max-count={limit}"),
+            "--end-of-options",
+            rev,
+            "--",
+            path,
+        ])?;
+        let text = String::from_utf8_lossy(&out);
+        Ok(text
+            .lines()
+            .filter_map(|l| {
+                let (oid, time) = l.split_once(' ')?;
+                Some((oid.to_owned(), time.parse().ok()?))
+            })
+            .collect())
+    }
+
     /// Lines containing `needle` (fixed string, case-insensitive) in text files at a commit.
     /// At most `limit` hits; `truncated` tells whether there were more.
     pub fn grep_at(&self, commit: &Oid, needle: &str, limit: usize) -> Result<Grep> {

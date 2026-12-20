@@ -14,8 +14,9 @@
     onback: () => void;
     checkout: Checkout | null;
     onedit: (path: string, line: number) => void;
+    ondefinition: (rev: Rev, path: string, line: number, name: string) => void;
   };
-  let { report, rev, path, line, onnavigate, onback, checkout, onedit }: Props = $props();
+  let { report, rev, path, line, onnavigate, onback, checkout, onedit, ondefinition }: Props = $props();
 
   const go = (v: { rev?: Rev; path?: string | null; line?: number | null }, push = true) =>
     onnavigate({ kind: 'browse', rev: v.rev ?? rev, path: v.path === undefined ? path : v.path, line: v.line ?? null }, push);
@@ -200,6 +201,7 @@
             tone={rev === 'base' ? 'removed' : 'added'}
             fill
             target={line ?? undefined}
+            ondefinition={(l, name) => path && ondefinition(rev, path, l, name)}
           />
         {/key}
       {/if}
