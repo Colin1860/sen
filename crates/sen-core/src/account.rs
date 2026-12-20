@@ -58,6 +58,22 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
     let mut taken: BTreeSet<LineKey> = BTreeSet::new();
     let mut drafts = Vec::new();
 
+    // Lock files: one change each, shown whole, whatever the backend says about them.
+    for (pair, f) in files.iter().enumerate() {
+        let Some(name) = [&f.new_path, &f.old_path].into_iter().flatten().find_map(|p| lock_file_name(p)) else {
+            continue;
+        };
+        let lines: BTreeSet<LineKey> =
+            index.hunk_of.iter().filter(|(_, (p, _))| *p == pair).map(|(k, _)| k.clone()).collect();
+        if lines.is_empty() {
+            continue;
+        }
+        taken.extend(lines.iter().cloned());
+        let verdict = Verdict::Unexplained { claimed: None };
+        let label = Some(name.to_owned());
+        drafts.push(Draft { lines, frames: index.whole_files(pair), verdict, label, keep_whole: true });
+    }
+
     let mut checked: Vec<(&Claim, Verdict)> =
         claims.iter().filter_map(|c| index.verify(c).map(|v| (c, v))).collect();
     // Innermost first: a method's own claim wins over its impl block's.
@@ -80,7 +96,7 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
         }
         taken.extend(lines.iter().cloned());
         let label = (!claim.label.is_empty()).then(|| claim.label.clone());
-        drafts.push(Draft { lines, frames: (claim.before.clone(), claim.after.clone()), verdict, label });
+        drafts.push(Draft { lines, frames: (claim.before.clone(), claim.after.clone()), verdict, label, keep_whole: false });
     }
 
     // Leftovers: unexplained, one change per hunk, shown in the whole file.
@@ -98,7 +114,7 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
         } else {
             Verdict::Unexplained { claimed: None }
         };
-        drafts.push(Draft { lines, frames: index.whole_files(pair), verdict, label: None });
+        drafts.push(Draft { lines, frames: index.whole_files(pair), verdict, label: None, keep_whole: false });
     }
 
     if grouping == Grouping::Hunk {
@@ -116,6 +132,8 @@ struct Draft {
     frames: (Vec<Span>, Vec<Span>),
     verdict: Verdict,
     label: Option<String>,
+    /// Never split per hunk (lock files).
+    keep_whole: bool,
 }
 
 impl Draft {
@@ -377,7 +395,7 @@ impl<'a> Index<'a> {
     fn split_per_hunk(&self, d: Draft) -> Vec<Draft> {
         let hunks: BTreeSet<(usize, usize)> = d.lines.iter().filter_map(|k| self.hunk_of.get(k).copied()).collect();
         let pairs: BTreeSet<usize> = hunks.iter().map(|(p, _)| *p).collect();
-        if hunks.len() <= 1 || pairs.len() > 1 {
+        if d.keep_whole || hunks.len() <= 1 || pairs.len() > 1 {
             return vec![d];
         }
         hunks
@@ -387,9 +405,21 @@ impl<'a> Index<'a> {
                 frames: d.frames.clone(),
                 verdict: d.verdict.clone(),
                 label: d.label.clone(),
+                keep_whole: false,
             })
             .collect()
     }
+}
+
+/// Dependency lock files, by file name.
+const LOCK_FILES: &[&str] = &[
+    "Cargo.lock", "flake.lock", "poetry.lock", "uv.lock", "Pipfile.lock", "package-lock.json",
+    "yarn.lock", "pnpm-lock.yaml", "Gemfile.lock", "composer.lock", "go.sum",
+];
+
+fn lock_file_name(p: &Path) -> Option<&str> {
+    let name = p.file_name()?.to_str()?;
+    LOCK_FILES.contains(&name).then_some(name)
 }
 
 fn is_rust(p: &Path) -> bool {
@@ -502,6 +532,19 @@ mod tests {
         let f = pair(Some("a.rs"), Some("a.rs"), Some("m! { \"a\nb\" }\n"), Some("m! { \"a\n\nb\" }\n"));
         let c = account(&[f], &[], Grouping::Item);
         assert!(c.iter().all(|c| c.verdict.needs_reading()));
+    }
+
+    #[test]
+    fn lock_file_is_one_change_whatever_the_claims() {
+        let before = "[[package]]\nname = \"a\"\n\n[[package]]\nname = \"b\"\n";
+        let after = "[[package]]\nname = \"A\"\n\n[[package]]\nname = \"B\"\n";
+        let f = pair(Some("Cargo.lock"), Some("Cargo.lock"), Some(before), Some(after));
+        let claims = [claim(vec![span("Cargo.lock", 1..=2)], vec![span("Cargo.lock", 1..=2)], Relation::Same)];
+        let c = account(&[f], &claims, Grouping::Hunk);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].label.as_deref(), Some("Cargo.lock"));
+        assert_eq!(c[0].verdict, Verdict::Unexplained { claimed: None });
+        assert_eq!(c[0].after[0].item, Lines { start: 1, end: 5 });
     }
 
     #[test]
