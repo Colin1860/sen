@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Change, Report } from './api';
   import { GROUPS } from './review';
-  import { fileName, groupOf, groupTitles, lifecycle, name, subtitle, type Group } from './words';
+  import { fileName, groupOf, groupTitles, lifecycle, name, tagOf, subtitle, type Group } from './words';
 
   type Props = {
     report: Report;
@@ -24,7 +24,7 @@
         <button class={['item', { on: i === selected }]} onclick={() => onselect(i)}>
           <span class={['code', { gone: lifecycle(c) === 'removed' }]}>{name(c)}</span>
           <small>
-            {#if lifecycle(c)}<span class={['tag', lifecycle(c)]}>{lifecycle(c) === 'removed' ? 'Removed' : 'New'}</span>{/if}
+            {#if lifecycle(c)}<span class={['tag', tagOf(c)?.cls]}>{tagOf(c)?.word}</span>{/if}
             {subtitle(c)}
           </small>
           {#if read.has(i)}<span class="tick" aria-label="read">✓</span>{/if}
@@ -44,13 +44,15 @@
   h2 { font-size: 15px; margin: 18px 0 6px 12px; }
   h2:first-child { margin-top: 4px; }
   .item {
-    display: grid; grid-template-columns: 1fr auto; width: 100%; min-height: 48px; text-align: left;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; min-height: 48px; text-align: left;
     background: transparent; border: 0; border-radius: 10px; padding: 6px 12px; color: var(--ink);
   }
   .item:hover { background: var(--hover); }
   .item.on { background: var(--paper); }
   .item small { grid-column: 1; color: var(--sub); font-size: 13px; }
   .item .tick { grid-row: 1 / 3; grid-column: 2; align-self: center; color: var(--tick); font-weight: 700; }
+  /* Long names break inside the column instead of running into the code. */
+  .item .code, .item small { overflow-wrap: anywhere; min-width: 0; }
   .gone { text-decoration: line-through; text-decoration-thickness: 1.5px; }
   .skipped { margin: 4px 12px; }
   .skipped small { color: var(--sub); }

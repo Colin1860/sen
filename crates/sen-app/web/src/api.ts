@@ -30,7 +30,10 @@ export type Change = {
   /** Checked facts that do not change the verdict. */
   hints: Hint[];
 };
-export type Hint = { kind: 'ImportsOnly'; removed: string[]; added: string[] };
+export type Hint =
+  | { kind: 'ImportsOnly'; removed: string[]; added: string[] }
+  /** Lines that differ between the two copies of code that moved and changed. */
+  | { kind: 'EditedInMove'; before: Lines[]; after: Lines[] };
 export type MergeRequest = {
   iid: number;
   title: string;

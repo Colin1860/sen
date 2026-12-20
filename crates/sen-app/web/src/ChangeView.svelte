@@ -9,7 +9,7 @@
   import { notes } from './notes.svelte';
   import { crosses, sameCode } from './review';
   import type { Theme } from './themes';
-  import { churnFact, facts, fileName, headline, lifecycle, lineRange } from './words';
+  import { churnFact, facts, fileName, headline, lineRange, tagOf } from './words';
 
   type Props = {
     report: Report;
@@ -29,6 +29,12 @@
   let p: Props = $props();
 
   const heading = $derived(headline(p.change));
+  const tag = $derived(tagOf(p.change));
+  /** Lines edited inside a move, per side. */
+  const edited = $derived.by(() => {
+    const h = p.change.hints.find((h) => h.kind === 'EditedInMove');
+    return h?.kind === 'EditedInMove' ? { base: h.before, head: h.after } : { base: [], head: [] };
+  });
   const sides = $derived([
     { rev: 'base' as const, regions: p.change.before, word: 'Before', tone: sameCode(p.change) ? 'moved' : 'removed' },
     { rev: 'head' as const, regions: p.change.after, word: 'After', tone: sameCode(p.change) ? 'moved' : 'added' },
@@ -58,7 +64,7 @@
     <div>
       <h2 class="headline">
         {heading[0]}
-        {#if lifecycle(p.change)}<span class={['tag', 'big', lifecycle(p.change)]}>{lifecycle(p.change) === 'removed' ? 'Removed' : 'New'}</span>{/if}
+        {#if tag}<span class={['tag', 'big', tag.cls]}>{tag.word}</span>{/if}
       </h2>
       <p class="sub">{heading[1]}</p>
     </div>
@@ -80,6 +86,7 @@
               rev={s.rev}
               caption={`${s.word}, ${fileName(r.path)}`}
               tone={s.tone}
+              edits={edited[s.rev]}
               wholeFile={p.wholeFile}
               onopen={() => p.onbrowse(s.rev, r.path, r.item.start)}
               onedit={s.rev === 'head' ? () => p.onedit(r.path, (r.changed[0] ?? r.item).start) : undefined}

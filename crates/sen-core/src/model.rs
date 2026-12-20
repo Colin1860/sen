@@ -96,6 +96,9 @@ pub enum Hint {
     /// Every changed line is part of a `use` item (or blank): only imports changed. The
     /// `use` items as written, before and after; ones on both sides unchanged are left out.
     ImportsOnly { removed: Vec<String>, added: Vec<String> },
+    /// Code that moved and changed on the way: the lines that differ between its two copies,
+    /// by file line. The rest only moved.
+    EditedInMove { before: Vec<Lines>, after: Vec<Lines> },
 }
 
 /// One side of a change: the whole item to show, and the changed lines in it.

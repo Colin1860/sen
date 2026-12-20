@@ -15,6 +15,9 @@
     fill?: boolean;
     /** A file line to scroll to and mark, as when following a search hit. */
     target?: number;
+    /** File lines edited inside moved code: drawn over the highlight as removed or added. */
+    edits?: Lines[];
+    editTone?: 'removed' | 'added';
     /** File lines that carry a note. */
     noted?: Lines[];
     /** The selected file lines, or null when nothing is selected. */
@@ -24,7 +27,7 @@
     /** Go to the definition of the name at this file line (F12, or Cmd/Ctrl-click). */
     ondefinition?: (line: number, name: string) => void;
   };
-  let { path, text, firstLine, highlights, tone, fill = false, target, noted = [], onselect, onnote, ondefinition }: Props = $props();
+  let { path, text, firstLine, highlights, tone, fill = false, target, edits = [], editTone = 'added', noted = [], onselect, onnote, ondefinition }: Props = $props();
 
   let host: HTMLDivElement;
   let editor: monaco.editor.IStandaloneCodeEditor | undefined;
@@ -84,10 +87,28 @@
     if (!editor) return;
     if (editor.getValue() !== text) editor.setValue(text);
     editor.updateOptions({ lineNumbers: (n: number) => String(n + firstLine - 1) });
-    const marks = highlights.map((l) => ({
+    // Edited lines get their own colour, so the highlight leaves them out.
+    const edited = new Set(edits.flatMap((l) => Array.from({ length: l.end - l.start + 1 }, (_, k) => l.start + k)));
+    const plain = highlights.flatMap((l) => {
+      const out: Lines[] = [];
+      for (let n = l.start; n <= l.end; n++) {
+        if (edited.has(n)) continue;
+        const last = out[out.length - 1];
+        if (last && last.end === n - 1) last.end = n;
+        else out.push({ start: n, end: n });
+      }
+      return out;
+    });
+    const marks = plain.map((l) => ({
       range: new monaco.Range(l.start - firstLine + 1, 1, l.end - firstLine + 1, 1),
       options: { isWholeLine: true, className: `hl-${tone}` },
     }));
+    for (const l of edits) {
+      marks.push({
+        range: new monaco.Range(l.start - firstLine + 1, 1, l.end - firstLine + 1, 1),
+        options: { isWholeLine: true, className: `hl-edit-${editTone}` },
+      });
+    }
     if (target) {
       marks.push({
         range: new monaco.Range(target - firstLine + 1, 1, target - firstLine + 1, 1),
@@ -120,5 +141,7 @@
   :global(.hl-removed) { background: var(--del); }
   :global(.hl-added) { background: var(--add); }
   :global(.hl-moved) { background: var(--same); }
+  :global(.hl-edit-removed) { background: var(--del); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--ink) 45%, transparent); }
+  :global(.hl-edit-added) { background: var(--add); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--ink) 45%, transparent); }
   :global(.note-glyph) { background: var(--action); width: 4px !important; margin-left: 6px; border-radius: 2px; }
 </style>

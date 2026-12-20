@@ -1,14 +1,15 @@
 // How changes are described. Facts stay plain; whimsy lives elsewhere.
 import type { Caveat, Change, Churn, Evidence, How, Region } from './api';
 
-export type Group = 'changelog' | 'reading' | 'moved' | 'looks';
+export type Group = 'changelog' | 'reading' | 'movedChanged' | 'imports' | 'moved' | 'looks';
 
 export function groupOf(c: Change): Group {
   if (c.kind === 'changelog') return 'changelog';
   switch (c.verdict.kind) {
     case 'Unexplained':
+      return importsOnly(c) ? 'imports' : 'reading';
     case 'MovedEdited':
-      return 'reading';
+      return 'movedChanged';
     case 'Moved':
     case 'Reordered':
       return 'moved';
@@ -20,6 +21,8 @@ export function groupOf(c: Change): Group {
 export const groupTitles: Record<Group, string> = {
   changelog: 'Changelog',
   reading: 'Needs reading',
+  movedChanged: 'Moved and changed',
+  imports: 'Only imports',
   moved: 'Moved',
   looks: 'Only looks different',
 };
@@ -60,9 +63,20 @@ export function context(c: Change): string | null {
 
 /** Whether a change takes an item away or adds one, for a tag that stands out. */
 export function lifecycle(c: Change): 'removed' | 'new' | null {
-  if (c.verdict.kind !== 'Unexplained' || c.kind === 'changelog' || c.kind === 'lock file') return null;
+  if (c.verdict.kind !== 'Unexplained' || c.kind === 'changelog' || c.kind === 'lock file' || importsOnly(c)) return null;
   if (!c.after.some((r) => r.changed.length)) return 'removed';
   if (!c.before.some((r) => r.changed.length)) return 'new';
+  return null;
+}
+
+export type Tag = { cls: 'removed' | 'new' | 'moved' | 'imports'; word: string };
+
+/** The tag next to a change's name: what sen recognised about it, at a glance. */
+export function tagOf(c: Change): Tag | null {
+  const life = lifecycle(c);
+  if (life) return { cls: life, word: life === 'removed' ? 'Removed' : 'New' };
+  if (c.verdict.kind === 'MovedEdited') return { cls: 'moved', word: 'Moved and changed' };
+  if (c.verdict.kind === 'Unexplained' && importsOnly(c)) return { cls: 'imports', word: 'Only imports' };
   return null;
 }
 
@@ -91,7 +105,7 @@ function place(c: Change): string {
     default: {
       const n = changedCount(c.before) + changedCount(c.after);
       const file = fileName(mainRegion(c)?.path ?? '');
-      if (importsOnly(c)) return `${file}, imports only`;
+      if (importsOnly(c)) return file;
       if (!c.after.some((r) => r.changed.length)) return file;
       if (!c.before.some((r) => r.changed.length)) return `${file}, ${n} lines`;
       return `${file}, ${n} lines`;
@@ -113,7 +127,12 @@ export function headline(c: Change): [string, string] {
     case 'Reordered':
       return [`${n} reordered`, 'Same code in another order.'];
     case 'MovedEdited':
-      return [`${n} moved and changed`, 'The move hides an edit. Read the changed lines.'];
+      return [
+        n,
+        c.before[0]?.path !== c.after[0]?.path
+          ? `Moved from ${fileName(c.before[0]?.path ?? '')} to ${to}, and edited on the way. Read the changed lines.`
+          : 'Moved within the file, and edited on the way. Read the changed lines.',
+      ];
     case 'Renamed':
       return [`${n}: renamed`, 'Same code apart from the names below.'];
     case 'Cosmetic':
@@ -121,6 +140,7 @@ export function headline(c: Change): [string, string] {
     case 'Unexplained':
       // The Removed / New tag next to the heading says the rest.
       if (lifecycle(c)) return [n, 'Needs reading.'];
+      if (importsOnly(c)) return [n, 'Only use lines changed. Check what the names now refer to.'];
       if (!c.after.some((r) => r.changed.length)) return [`${n} removed`, 'Needs reading.'];
       if (!c.before.some((r) => r.changed.length)) return [`${n} added`, 'Needs reading.'];
       return [`${n} changed`, 'Needs reading.'];
@@ -152,7 +172,16 @@ export function facts(c: Change): Fact[] {
       if (v.claimed) out.push({ head: 'Backend guess', text: `sem-core says: ${v.claimed.toLowerCase()}. Not verified.` });
       break;
     case 'MovedEdited':
-      out.push({ head: 'Moved', text: 'The code also changed on the way. Read it like a new edit.' });
+      {
+        const h = c.hints.find((h) => h.kind === 'EditedInMove');
+        const n = h?.kind === 'EditedInMove' ? [...h.before, ...h.after].reduce((k, l) => k + l.end - l.start + 1, 0) : 0;
+        out.push({
+          head: 'Moved',
+          text: h
+            ? `The code also changed on the way: ${n} line${n === 1 ? '' : 's'}, marked as removed before and as added after, with a bar on the left. The rest only moved.`
+            : 'The code also changed on the way. Read it like a new edit.',
+        });
+      }
       break;
     case 'Renamed':
       for (const r of v.renames) out.push({ head: 'Renamed', text: `${r.before} is now ${r.after}.` });

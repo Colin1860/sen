@@ -186,7 +186,35 @@ fn add_hints(index: &Index, changes: &mut [Change]) {
         added.retain(|t| !both.contains(t));
         c.hints.push(crate::model::Hint::ImportsOnly { removed, added });
     }
+    for c in changes.iter_mut().filter(|c| c.verdict == Verdict::MovedEdited) {
+        if let Some(hint) = edited_in_move(index, c) {
+            c.hints.push(hint);
+        }
+    }
 }
+
+/// For a change that moved and was edited: a line diff of its moved lines, old copy against
+/// new copy, so the edit can be shown inside the move.
+fn edited_in_move(index: &Index, c: &Change) -> Option<crate::model::Hint> {
+    let ([b], [a]) = (c.before.as_slice(), c.after.as_slice()) else { return None };
+    // The moved lines of one side, in order, with their file line numbers.
+    let lines_of = |side: Side, r: &Region| -> Option<(String, Vec<usize>)> {
+        let all: Vec<&str> = index.file_text(side, &r.path)?.lines().collect();
+        let numbers: Vec<usize> = r.changed.iter().flat_map(|l| l.iter()).collect();
+        let text: String = numbers.iter().map(|&n| format!("{}\n", all.get(n - 1).copied().unwrap_or(""))).collect();
+        Some((text, numbers))
+    };
+    let (bt, bn) = lines_of(Side::Before, b)?;
+    let (at, an) = lines_of(Side::After, a)?;
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    for h in crate::linediff::hunks(Some(&bt), Some(&at)) {
+        before.extend(h.before.filter_map(|i| bn.get(i).copied()));
+        after.extend(h.after.filter_map(|i| an.get(i).copied()));
+    }
+    Some(crate::model::Hint::EditedInMove { before: runs(&before), after: runs(&after) })
+}
+
 
 /// Name, kind and parent of the item a change belongs to.
 #[derive(Clone)]
@@ -576,6 +604,27 @@ mod tests {
         let two = Lines { start: 2, end: 2 };
         assert_eq!(c[0].before, vec![Region { path: "a.rs".into(), item: whole, changed: vec![two] }]);
         assert_eq!(c[0].after, vec![Region { path: "a.rs".into(), item: whole, changed: vec![two] }]);
+    }
+
+    #[test]
+    fn edit_inside_a_move_is_marked() {
+        let f1 = pair(
+            Some("a.rs"), Some("a.rs"),
+            Some("fn keep() {}\n\nfn mv() {\n    one();\n    two();\n    three();\n}\n"),
+            Some("fn keep() {}\n"),
+        );
+        let f2 = pair(
+            Some("b.rs"), Some("b.rs"),
+            Some("fn other() {}\n"),
+            Some("fn other() {}\n\nfn mv() {\n    one();\n    TWO();\n    three();\n}\n"),
+        );
+        let claims = [claim(vec![span("a.rs", 3..=7)], vec![span("b.rs", 3..=7)], Relation::Moved)];
+        let c = account(&[f1, f2], &claims, Grouping::Item);
+        let moved = c.iter().find(|c| c.verdict == Verdict::MovedEdited).expect("moved and edited");
+        assert_eq!(
+            moved.hints,
+            [crate::model::Hint::EditedInMove { before: vec![Lines { start: 5, end: 5 }], after: vec![Lines { start: 5, end: 5 }] }]
+        );
     }
 
     #[test]
