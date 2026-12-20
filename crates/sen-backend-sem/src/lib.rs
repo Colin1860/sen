@@ -8,7 +8,7 @@ use sem_core::model::change::{ChangeType, SemanticChange};
 use sem_core::model::identity::match_entities;
 use sem_core::parser::plugins::create_default_registry;
 use sem_core::parser::registry::ParserRegistry;
-use sen_core::{Backend, Claim, FilePair, Relation, Span};
+use sen_core::{Backend, Claim, FilePair, Item, Relation, Span};
 
 pub struct SemCore {
     registry: ParserRegistry,
@@ -47,52 +47,9 @@ impl Backend for SemCore {
         let result = match_entities(&before, &after, "", None, None, None);
         Ok(result.changes.iter().map(|c| claim(c, files)).collect())
     }
-}
 
-fn claim(c: &SemanticChange, files: &[FilePair]) -> Claim {
-    let span = |path: &str, start: usize, end: usize, before: bool| {
-        let lines = with_attributes(files, path, start, before)..=end;
-        vec![Span { path: path.into(), lines }]
-    };
-    let old_path = c.old_file_path.as_deref().unwrap_or(&c.file_path);
-    let old = || match (c.old_start_line, c.old_end_line) {
-        (Some(s), Some(e)) => span(old_path, s, e, true),
-        _ => Vec::new(),
-    };
-    let new = || span(&c.file_path, c.start_line, c.end_line, false);
-    let (before, after, relation) = match c.change_type {
-        ChangeType::Added => (Vec::new(), new(), Relation::Added),
-        ChangeType::Deleted => (span(&c.file_path, c.start_line, c.end_line, true), Vec::new(), Relation::Deleted),
-        ChangeType::Modified => (old(), new(), Relation::Edited),
-        ChangeType::Moved => (old(), new(), Relation::Moved),
-        ChangeType::Renamed => (old(), new(), Relation::Renamed),
-        ChangeType::Reordered => (old(), new(), Relation::Reordered),
-    };
-    Claim {
-        before,
-        after,
-        relation,
-        label: c.entity_name.clone(),
-        kind: Some(c.entity_type.clone()),
-        parent: c.parent_name.clone(),
-    }
-}
-
-/// One item of a file: name, kind, the item it sits in, and its lines (1-based, inclusive).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Item {
-    pub name: String,
-    pub kind: String,
-    /// The enclosing item's name, `::`-separated from the outside in.
-    pub parent: Option<String>,
-    pub start: usize,
-    pub end: usize,
-}
-
-impl SemCore {
-    /// The items sem-core finds in one file, outermost first. Fixed-size chunks of files it
-    /// does not understand are not items and are left out.
-    pub fn items(&self, path: &str, text: &str) -> Vec<Item> {
+    /// Fixed-size chunks of files sem-core does not understand are not items and are left out.
+    fn items(&self, path: &str, text: &str) -> Vec<Item> {
         let entities: Vec<_> =
             self.registry.extract_entities(path, text).into_iter().filter(|e| e.entity_type != "chunk").collect();
         let by_id: std::collections::HashMap<&str, &sem_core::model::entity::SemanticEntity> =
@@ -123,6 +80,35 @@ impl SemCore {
             .collect();
         items.sort_by_key(|i| (i.start, std::cmp::Reverse(i.end)));
         items
+    }
+}
+
+fn claim(c: &SemanticChange, files: &[FilePair]) -> Claim {
+    let span = |path: &str, start: usize, end: usize, before: bool| {
+        let lines = with_attributes(files, path, start, before)..=end;
+        vec![Span { path: path.into(), lines }]
+    };
+    let old_path = c.old_file_path.as_deref().unwrap_or(&c.file_path);
+    let old = || match (c.old_start_line, c.old_end_line) {
+        (Some(s), Some(e)) => span(old_path, s, e, true),
+        _ => Vec::new(),
+    };
+    let new = || span(&c.file_path, c.start_line, c.end_line, false);
+    let (before, after, relation) = match c.change_type {
+        ChangeType::Added => (Vec::new(), new(), Relation::Added),
+        ChangeType::Deleted => (span(&c.file_path, c.start_line, c.end_line, true), Vec::new(), Relation::Deleted),
+        ChangeType::Modified => (old(), new(), Relation::Edited),
+        ChangeType::Moved => (old(), new(), Relation::Moved),
+        ChangeType::Renamed => (old(), new(), Relation::Renamed),
+        ChangeType::Reordered => (old(), new(), Relation::Reordered),
+    };
+    Claim {
+        before,
+        after,
+        relation,
+        label: c.entity_name.clone(),
+        kind: Some(c.entity_type.clone()),
+        parent: c.parent_name.clone(),
     }
 }
 
@@ -168,7 +154,7 @@ mod tests {
     #[test]
     fn items_of_a_file_with_parents() {
         let src = "struct A;\n\nimpl A {\n    fn f(&self) {}\n}\n\nmod tests {\n    fn f() {}\n}\n";
-        let items = SemCore::new().items("a.rs", src);
+        let items = Backend::items(&SemCore::new(), "a.rs", src);
         let names: Vec<_> = items.iter().map(|i| (i.name.as_str(), i.parent.as_deref(), i.start, i.end)).collect();
         assert!(names.contains(&("f", Some("A"), 4, 4)), "{names:?}");
         assert!(names.contains(&("f", Some("tests"), 8, 8)), "{names:?}");

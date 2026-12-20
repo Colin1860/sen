@@ -220,9 +220,27 @@ pub struct Rename {
     pub after: String,
 }
 
-/// Proposes claims about a set of file pairs. The core checks every claim.
-pub trait Backend {
+/// One item of a file, as a backend sees it: name, kind, the item it sits in, and its lines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Item {
+    pub name: String,
+    /// In the backend's words: "function", "impl", "module", ...
+    pub kind: String,
+    /// The enclosing items' names, `::`-separated from the outside in.
+    pub parent: Option<String>,
+    /// 1-based, inclusive.
+    pub start: usize,
+    pub end: usize,
+}
+
+/// What a backend knows about code. Nothing it says is trusted: the core checks every claim,
+/// and items are only used to name and find code, never to decide a verdict.
+pub trait Backend: Send + Sync {
     fn name(&self) -> &str;
     /// Sees all files at once: moves cross file boundaries.
     fn analyze(&self, files: &[FilePair]) -> eyre::Result<Vec<Claim>>;
+    /// The items of one file, outermost first. Empty if the backend does not know the language.
+    fn items(&self, _path: &str, _text: &str) -> Vec<Item> {
+        Vec::new()
+    }
 }

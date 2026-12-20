@@ -1,12 +1,14 @@
 //! Opening a review: from the command line at start, or from the dashboard later.
 
 use std::path::Path;
+use std::sync::Arc;
 
-use eyre::{Result, WrapErr as _, bail, eyre};
+use eyre::{Result, WrapErr as _, bail};
+use sen_core::Backend;
 use sen_core::account::Grouping;
 use sen_gitlab::{MergeRequest, MrUrl};
 use sen_repo::Repo;
-use sen_store::Store;
+use sen_store::{ReviewKind, Store};
 
 use crate::analysis::{self, Report};
 
@@ -20,14 +22,15 @@ pub enum Target {
 }
 
 /// How to analyse; the same for every review of one run.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone)]
 pub struct Options {
-    pub sem: bool,
+    /// Proposes claims and knows the items of a file; none means every change is per hunk.
+    pub backend: Option<Arc<dyn Backend>>,
     pub grouping: Grouping,
 }
 
 /// Reads both versions and accounts for every changed line.
-pub fn analyze(repo: &Repo, target: &Target, opts: Options) -> Result<Report> {
+pub fn analyze(repo: &Repo, target: &Target, opts: &Options) -> Result<Report> {
     let (commits, title, mr) = match target {
         Target::Mr(url) => {
             let mr = merge_request(repo, url)?;
@@ -35,8 +38,7 @@ pub fn analyze(repo: &Repo, target: &Target, opts: Options) -> Result<Report> {
         }
         Target::Range(range) => (analysis::resolve_range(repo, range)?, range.clone(), None),
     };
-    let backend = opts.sem.then(sen_backend_sem::SemCore::new);
-    analysis::analyze(repo, commits, title, mr, backend.as_ref().map(|b| b as &dyn sen_core::Backend), opts.grouping)
+    analysis::analyze(repo, commits, title, mr, opts.backend.as_deref(), opts.grouping)
 }
 
 /// The store's identity for a review: the same MR or range is the same review across runs.
@@ -52,9 +54,15 @@ pub fn key(repo: &Repo, target: &Target, report: &Report) -> String {
 pub fn remember(store: &Store, repo: &Repo, target: &Target, report: &Report) -> Result<i64> {
     let key = key(repo, target, report);
     let repo_path = repo.root().display().to_string();
+    let (kind, target) = match (target, &report.mr) {
+        (_, Some(mr)) => (ReviewKind::Mr, mr.web_url.as_str()),
+        (Target::Mr(url), None) => (ReviewKind::Mr, url.as_str()),
+        (Target::Range(range), None) => (ReviewKind::Range, range.as_str()),
+    };
     let review = store.open_review(&sen_store::Opened {
         key: &key,
-        kind: if report.mr.is_some() { "mr" } else { "range" },
+        kind,
+        target,
         title: &report.title,
         repo: &repo_path,
         url: report.mr.as_ref().map(|m| m.web_url.as_str()),
@@ -69,16 +77,12 @@ pub fn remember(store: &Store, repo: &Repo, target: &Target, report: &Report) ->
 
 /// How to open a stored review again: its repository and what it compared.
 pub fn target_of(r: &sen_store::Review) -> Result<(std::path::PathBuf, Target)> {
-    let target = match (r.kind.as_str(), &r.url) {
-        ("mr", Some(url)) => Target::Mr(url.clone()),
-        ("range", _) => {
-            let range = r
-                .key
-                .strip_prefix(&format!("range:{}:", r.repo))
-                .ok_or_else(|| eyre!("cannot tell the range of review {}", r.id))?;
-            Target::Range(range.to_owned())
-        }
-        _ => bail!("cannot reopen review {}: unknown kind {}", r.id, r.kind),
+    if r.target.is_empty() {
+        bail!("cannot tell what review {} compared", r.id);
+    }
+    let target = match r.kind {
+        ReviewKind::Mr => Target::Mr(r.target.clone()),
+        ReviewKind::Range => Target::Range(r.target.clone()),
     };
     Ok((r.repo.clone().into(), target))
 }

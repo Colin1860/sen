@@ -13,7 +13,7 @@
 //!
 //! "Once" is the rule throughout: with two candidates, sen never guesses.
 
-use sen_backend_sem::Item;
+use sen_core::{Backend, Item};
 use sen_store::Anchor;
 use serde::Serialize;
 
@@ -110,7 +110,7 @@ pub fn place(a: &Anchor, v: &dyn Version) -> Placement {
 pub struct AtCommit<'a> {
     pub repo: &'a sen_repo::Repo,
     pub commit: &'a sen_repo::Oid,
-    pub sem: &'a sen_backend_sem::SemCore,
+    pub backend: Option<&'a dyn Backend>,
 }
 
 /// Most search hits looked at when looking for a note's lines in other files.
@@ -127,7 +127,7 @@ impl Version for AtCommit<'_> {
     }
 
     fn items(&self, path: &str, text: &str) -> Vec<Item> {
-        self.sem.items(path, text)
+        self.backend.map(|b| b.items(path, text)).unwrap_or_default()
     }
 
     fn search(&self, line: &str) -> Vec<(String, usize)> {
@@ -199,7 +199,7 @@ mod tests {
     fn anchor() -> Anchor {
         Anchor {
             commit: "old".into(),
-            side: "after".into(),
+            side: sen_store::Side::After,
             path: "a.rs".into(),
             start: 2,
             end: 3,

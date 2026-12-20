@@ -6,7 +6,58 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eyre::{Result, WrapErr as _, eyre};
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use rusqlite::{Connection, OptionalExtension as _, params};
+
+/// A closed set of words stored as text.
+macro_rules! words {
+    ($(#[$m:meta])* $name:ident { $($(#[$vm:meta])* $v:ident = $s:literal),+ $(,)? }) => {
+        $(#[$m])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum $name { $($(#[$vm])* $v),+ }
+
+        impl $name {
+            pub fn as_str(self) -> &'static str {
+                match self { $(Self::$v => $s),+ }
+            }
+        }
+
+        impl std::str::FromStr for $name {
+            type Err = eyre::Report;
+            fn from_str(s: &str) -> Result<Self> {
+                match s {
+                    $($s => Ok(Self::$v),)+
+                    _ => Err(eyre!(concat!("not a ", stringify!($name), ": {}"), s)),
+                }
+            }
+        }
+
+        impl ToSql for $name {
+            fn to_sql(&self, a: Assign) -> rusqlite::Result<()> {
+                self.as_str().to_sql(a)
+            }
+        }
+
+        impl FromSql for $name {
+            fn column_result(v: ValueRef<'_>) -> FromSqlResult<Self> {
+                v.as_str()?.parse().map_err(|e: eyre::Report| FromSqlError::Other(e.into()))
+            }
+        }
+    };
+}
+
+words!(
+    /// What a review compares.
+    ReviewKind { Mr = "mr", Range = "range" }
+);
+words!(
+    /// Whether a note still needs attention.
+    NoteState { Open = "open", Done = "done" }
+);
+words!(
+    /// The side of a review a note was written on.
+    Side { Before = "before", After = "after" }
+);
 
 /// Schema steps, applied in order; `PRAGMA user_version` counts how many ran.
 const MIGRATIONS: &[&str] = &[
@@ -50,6 +101,12 @@ const MIGRATIONS: &[&str] = &[
         a_parent  TEXT
     );
     CREATE INDEX notes_by_review ON notes(review);",
+    // What to open again, kept on its own rather than taken apart from the key.
+    "ALTER TABLE reviews ADD COLUMN target TEXT NOT NULL DEFAULT '';
+    UPDATE reviews SET target = CASE kind
+        WHEN 'mr' THEN coalesce(url, substr(key, 4))
+        ELSE substr(key, length('range:' || repo || ':') + 1)
+    END;",
 ];
 
 pub struct Store {
@@ -59,10 +116,11 @@ pub struct Store {
 /// What is being reviewed, as known when it is opened.
 #[derive(Debug, Clone)]
 pub struct Opened<'a> {
-    /// Stable identity across runs: `mr:<host>/<project>!<iid>` or `range:<repo>:<range>`.
+    /// Stable identity across runs: `mr:<web url>` or `range:<repo>:<range>`.
     pub key: &'a str,
-    /// "mr" or "range".
-    pub kind: &'a str,
+    pub kind: ReviewKind,
+    /// What to open again: the MR's URL, or the range as given (`A..B`, `A...B`).
+    pub target: &'a str,
     pub title: &'a str,
     pub repo: &'a str,
     pub url: Option<&'a str>,
@@ -76,7 +134,9 @@ pub struct Opened<'a> {
 pub struct Review {
     pub id: i64,
     pub key: String,
-    pub kind: String,
+    pub kind: ReviewKind,
+    /// The MR's URL, or the range as given.
+    pub target: String,
     pub title: String,
     pub repo: String,
     pub url: Option<String>,
@@ -96,8 +156,7 @@ pub struct Review {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Anchor {
     pub commit: String,
-    /// "before" or "after".
-    pub side: String,
+    pub side: Side,
     pub path: String,
     pub start: usize,
     pub end: usize,
@@ -113,8 +172,7 @@ pub struct Anchor {
 pub struct Note {
     pub id: i64,
     pub body: String,
-    /// "open" or "done".
-    pub state: String,
+    pub state: NoteState,
     pub created: i64,
     pub updated: i64,
     /// `None` for a note on the whole review.
@@ -173,13 +231,14 @@ impl Store {
     pub fn open_review(&self, r: &Opened) -> Result<i64> {
         let now = now();
         self.conn.execute(
-            "INSERT INTO reviews (key, kind, title, repo, url, base, head, total, first_opened, last_opened)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+            "INSERT INTO reviews (key, kind, title, repo, url, base, head, total, first_opened, last_opened, target)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10)
              ON CONFLICT(key) DO UPDATE SET
-                kind = excluded.kind, title = excluded.title, repo = excluded.repo, url = excluded.url,
+                kind = excluded.kind, target = excluded.target, title = excluded.title, repo = excluded.repo,
+                url = excluded.url,
                 base = excluded.base, head = excluded.head, total = excluded.total,
                 last_opened = excluded.last_opened, archived = 0",
-            params![r.key, r.kind, r.title, r.repo, r.url, r.base, r.head, r.total as i64, now],
+            params![r.key, r.kind, r.title, r.repo, r.url, r.base, r.head, r.total as i64, now, r.target],
         )?;
         Ok(self.conn.query_row("SELECT id FROM reviews WHERE key = ?1", [r.key], |row| row.get(0))?)
     }
@@ -281,12 +340,7 @@ impl Store {
     }
 
     /// Changes a note's text or state. Only notes of `review` can be changed through it.
-    pub fn update_note(&self, review: i64, id: i64, body: Option<&str>, state: Option<&str>) -> Result<bool> {
-        if let Some(state) = state
-            && !matches!(state, "open" | "done")
-        {
-            return Err(eyre!("unknown note state {state}"));
-        }
+    pub fn update_note(&self, review: i64, id: i64, body: Option<&str>, state: Option<NoteState>) -> Result<bool> {
         let n = self.conn.execute(
             "UPDATE notes SET body = coalesce(?3, body), state = coalesce(?4, state), updated = ?5
              WHERE id = ?1 AND review = ?2",
@@ -306,7 +360,7 @@ impl Store {
 }
 
 const REVIEW_COLUMNS: &str = "id, key, kind, title, repo, url, base, head, total, read, first_opened, \
-    last_opened, archived, (SELECT count(*) FROM notes n WHERE n.review = reviews.id AND n.state = 'open')";
+    last_opened, archived, target, (SELECT count(*) FROM notes n WHERE n.review = reviews.id AND n.state = 'open')";
 
 fn review_row(r: &rusqlite::Row) -> rusqlite::Result<Review> {
     Ok(Review {
@@ -323,7 +377,8 @@ fn review_row(r: &rusqlite::Row) -> rusqlite::Result<Review> {
         first_opened: r.get(10)?,
         last_opened: r.get(11)?,
         archived: r.get(12)?,
-        open_notes: r.get::<_, i64>(13)? as usize,
+        target: r.get(13)?,
+        open_notes: r.get::<_, i64>(14)? as usize,
     })
 }
 
@@ -366,7 +421,7 @@ mod tests {
     use super::*;
 
     fn opened<'a>(key: &'a str, head: &'a str, total: usize) -> Opened<'a> {
-        Opened { key, kind: "range", title: "t", repo: "/r", url: None, base: "b", head, total }
+        Opened { key, kind: ReviewKind::Range, target: "a..b", title: "t", repo: "/r", url: None, base: "b", head, total }
     }
 
     #[test]
@@ -403,7 +458,7 @@ mod tests {
         let other = s.open_review(&opened("b", "h", 1)).unwrap();
         let anchor = Anchor {
             commit: "c".into(),
-            side: "after".into(),
+            side: Side::After,
             path: "src/a.rs".into(),
             start: 3,
             end: 4,
@@ -415,17 +470,39 @@ mod tests {
         let a = s.add_note(r, "check this", Some(&anchor)).unwrap();
         let b = s.add_note(r, "overall fine", None).unwrap();
         assert_eq!(s.review(r).unwrap().unwrap().open_notes, 2);
-        assert!(s.update_note(r, a, None, Some("done")).unwrap());
+        assert!(s.update_note(r, a, None, Some(NoteState::Done)).unwrap());
         assert!(!s.update_note(other, b, Some("hijack"), None).unwrap(), "only through its own review");
         assert!(s.update_note(r, b, Some("overall good"), None).unwrap());
-        assert!(s.update_note(r, b, None, Some("gone")).is_err());
         let notes = s.notes(r).unwrap();
         assert_eq!(notes[0].anchor.as_ref(), Some(&anchor));
-        assert_eq!((notes[0].state.as_str(), notes[1].body.as_str()), ("done", "overall good"));
+        assert_eq!((notes[0].state, notes[1].body.as_str()), (NoteState::Done, "overall good"));
         assert_eq!(notes[1].anchor, None);
         assert_eq!(s.review(r).unwrap().unwrap().open_notes, 1);
         assert!(s.delete_note(r, a).unwrap());
         assert_eq!(s.notes(r).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn old_reviews_get_their_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sen.db");
+        {
+            // A store at schema 2, before targets were kept.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.execute_batch(MIGRATIONS[1]).unwrap();
+            conn.pragma_update(None, "user_version", 2).unwrap();
+            conn.execute_batch(
+                "INSERT INTO reviews (key, kind, title, repo, url, base, head, total, first_opened, last_opened) VALUES
+                 ('range:/home/me/x:main...topic', 'range', 't', '/home/me/x', NULL, 'b', 'h', 1, 0, 0),
+                 ('mr:https://gitlab.example/g/p/-/merge_requests/3', 'mr', 't', '/r', 'https://gitlab.example/g/p/-/merge_requests/3', 'b', 'h', 1, 0, 0);",
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let targets: Vec<(ReviewKind, String)> = s.reviews().unwrap().into_iter().map(|r| (r.kind, r.target)).collect();
+        assert!(targets.contains(&(ReviewKind::Range, "main...topic".into())), "{targets:?}");
+        assert!(targets.contains(&(ReviewKind::Mr, "https://gitlab.example/g/p/-/merge_requests/3".into())), "{targets:?}");
     }
 
     #[test]

@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use crate::check::rust::{self, Compare, RenameScope};
+use crate::check::{self, Compare};
 use crate::linediff;
 use crate::model::{Caveat, Change, Claim, Evidence, FilePair, Lines, Region, Relation, Rename, Span, Verdict};
 
@@ -159,7 +159,7 @@ fn add_hints(index: &Index, changes: &mut [Change]) {
                     .entry((side, r.path.clone()))
                     .or_insert_with(|| {
                         let text = index.file_text(side, &r.path)?;
-                        is_rust(&r.path).then(|| rust::use_items(text)).flatten()
+                        check::language_of(&r.path)?.import_items(text)
                     })
                     .as_ref();
                 let Some(items) = items else {
@@ -321,7 +321,7 @@ impl<'a> Index<'a> {
                 }
             }
             let trivia = |path: &Option<PathBuf>, text: &Option<String>| match (path, text) {
-                (Some(p), Some(t)) if is_rust(p) && !hunks.is_empty() => rust::trivia_lines(t),
+                (Some(p), Some(t)) if !hunks.is_empty() => check::language_of(p)?.trivia_lines(t),
                 _ => None,
             };
             index.trivia.push([trivia(&f.old_path, &f.before), trivia(&f.new_path, &f.after)]);
@@ -330,7 +330,7 @@ impl<'a> Index<'a> {
         index
     }
 
-    /// A changed line that is only whitespace or a plain comment (Rust only).
+    /// A changed line that is only whitespace or a plain comment, where the language says so.
     fn is_trivia(&self, key: &LineKey) -> bool {
         let Some((pair, _)) = self.hunk_of.get(key) else { return false };
         let side = if key.0 == Side::Before { 0 } else { 1 };
@@ -343,23 +343,23 @@ impl<'a> Index<'a> {
         f.old_path.as_ref().map_or(0, |_| h.before.len()) + f.new_path.as_ref().map_or(0, |_| h.after.len())
     }
 
-    /// For Rust: every line is whitespace or a plain comment, outside any literal, on its side.
+    /// Every line is whitespace or a plain comment, outside any literal, on its side.
     /// Used for leftovers of a hunk that a claim took part of.
     fn all_trivia(&self, lines: &BTreeSet<LineKey>) -> bool {
         lines.iter().all(|k| self.is_trivia(k))
     }
 
-    /// For Rust: applying only this hunk to the old file leaves its tokens unchanged, so the
-    /// hunk changes nothing but whitespace or comments. Lexing whole files keeps a blank line
-    /// inside a string literal from passing.
+    /// Applying only this hunk to the old file leaves its tokens unchanged, so the hunk changes
+    /// nothing but whitespace or comments. Lexing whole files keeps a blank line inside a
+    /// string literal from passing.
     fn hunk_is_cosmetic(&self, pair: usize, hunk: usize) -> bool {
         let f = &self.files[pair];
         let (Some(op), Some(np), Some(before), Some(after)) = (&f.old_path, &f.new_path, &f.before, &f.after) else {
             return false;
         };
-        if !(is_rust(op) && is_rust(np)) {
+        let Some(lang) = check::common_language(op, np) else {
             return false;
-        }
+        };
         let h = &self.hunks[pair][hunk];
         let old: Vec<&str> = before.split_inclusive('\n').collect();
         let new: Vec<&str> = after.split_inclusive('\n').collect();
@@ -369,10 +369,7 @@ impl<'a> Index<'a> {
             .chain(&old[h.before.end..])
             .copied()
             .collect();
-        match (rust::tokens(before), rust::tokens(&patched)) {
-            (Some(a), Some(b)) => a.toks == b.toks,
-            _ => false,
-        }
+        lang.same_file_tokens(before, &patched)
     }
 
     fn side(&self, side: Side) -> &HashMap<&'a Path, (usize, Vec<&'a str>)> {
@@ -431,13 +428,13 @@ impl<'a> Index<'a> {
         }
         let moved = b.path != a.path || matches!(claim.relation, Relation::Moved | Relation::Reordered);
         let fallback = if moved { Verdict::MovedEdited } else { unchecked };
-        if !(is_rust(&b.path) && is_rust(&a.path)) {
-            // Checks for other languages come later; until then nothing is taken on trust.
+        // Languages without checks: nothing is taken on trust.
+        let Some(lang) = check::common_language(&b.path, &a.path) else {
             return Some(fallback);
-        }
+        };
         let (bt, at) = (self.text(Side::Before, b)?, self.text(Side::After, a)?);
         // Only whole items: a moved `}` line can change what a block contains.
-        if RenameScope::of(&bt).is_none() || RenameScope::of(&at).is_none() {
+        if !lang.is_whole_item(&bt) || !lang.is_whole_item(&at) {
             return Some(fallback);
         }
         let mut pairs: Vec<(String, String)> = Vec::new();
@@ -449,7 +446,7 @@ impl<'a> Index<'a> {
                 Verdict::Moved { evidence, caveats }
             }
         } else {
-            match rust::compare(&bt, &at) {
+            match lang.compare(&bt, &at) {
                 Compare::SameTokens if moved => Verdict::Moved { evidence: Evidence::SameTokens, caveats: Vec::new() },
                 Compare::SameTokens => Verdict::Cosmetic { evidence: Evidence::SameTokens, caveats: Vec::new() },
                 Compare::Renamed { renames, in_macro } => {
@@ -463,7 +460,7 @@ impl<'a> Index<'a> {
             }
         };
         let imports = match (self.file_text(Side::Before, &b.path), self.file_text(Side::After, &a.path)) {
-            (Some(fb), Some(fa)) => rust::check_imports(&bt, (fb, &b.path), (fa, &a.path), &pairs),
+            (Some(fb), Some(fa)) => lang.check_imports(&bt, (fb, &b.path), (fa, &a.path), &pairs),
             _ => None,
         };
         let caveats = v.caveats_mut().expect("a checked verdict");
@@ -525,10 +522,6 @@ const LOCK_FILES: &[&str] = &[
 fn lock_file_name(p: &Path) -> Option<&str> {
     let name = p.file_name()?.to_str()?;
     LOCK_FILES.contains(&name).then_some(name)
-}
-
-fn is_rust(p: &Path) -> bool {
-    p.extension().is_some_and(|e| e == "rs")
 }
 
 /// What needs reading first, then by kind, then by position.

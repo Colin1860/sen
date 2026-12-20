@@ -64,7 +64,10 @@ enum BackendChoice {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let opts = Options {
-        sem: matches!(cli.backend, BackendChoice::Sem),
+        backend: match cli.backend {
+            BackendChoice::Sem => Some(std::sync::Arc::new(sen_backend_sem::SemCore::new())),
+            BackendChoice::None => None,
+        },
         grouping: match cli.group {
             Group::Item => Grouping::Item,
             Group::Hunk => Grouping::Hunk,
@@ -78,7 +81,7 @@ fn main() -> Result<()> {
     if cli.json || cli.text {
         let Some(target) = target else { bail!("--json and --text need a merge request URL or --range") };
         let repo = session::open_repo(&cli.repo)?;
-        let report = session::analyze(&repo, &target, opts)?;
+        let report = session::analyze(&repo, &target, &opts)?;
         if cli.json {
             serde_json::to_writer_pretty(std::io::stdout().lock(), &report)?;
             println!();
@@ -99,7 +102,7 @@ fn main() -> Result<()> {
     let first = match target {
         Some(target) => {
             let repo = session::open_repo(&cli.repo)?;
-            let report = session::analyze(&repo, &target, opts)?;
+            let report = session::analyze(&repo, &target, &opts)?;
             let review = match &store {
                 Some(s) => session::remember(s, &repo, &target, &report)
                     .inspect_err(|e| eprintln!("warning: this review is not saved: {e:#}"))

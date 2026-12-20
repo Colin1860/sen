@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use proptest::prelude::*;
 use sen_core::account::{Grouping, changed_lines, covered_lines};
-use sen_core::check::rust::{Compare, compare};
+use sen_core::check::Compare;
+use sen_core::check::rust::compare;
 use sen_core::{Claim, FilePair, Relation, Span, Verdict, account};
 
 /// Small texts over a tiny alphabet, so that edits, repeats and moves are common.
