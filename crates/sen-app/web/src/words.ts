@@ -180,3 +180,6 @@ function caveatFacts(k: Caveat): Fact[] {
   };
   return [{ head: 'Check this', text: words[k] ?? k }];
 }
+
+/** "line 3" or "lines 3–5". */
+export const lineRange = (start: number, end: number) => (start === end ? `line ${start}` : `lines ${start}–${end}`);

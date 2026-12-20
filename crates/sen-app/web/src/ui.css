@@ -1,0 +1,27 @@
+/* Buttons shared by every view. Components add only their own spacing. */
+.btn-pill {
+  background: var(--paper); border: 0; border-radius: 999px; padding: 10px 20px; font-weight: 700;
+  color: var(--ink); white-space: nowrap;
+}
+.btn-pill[aria-pressed='true'] { outline: 2px solid var(--action); }
+
+/* The main action of a view, outlined. */
+.btn-action, .btn-ink {
+  border: 1.5px solid var(--action); color: var(--action); background: none;
+  border-radius: 999px; padding: 10px 22px; font-weight: 700; white-space: nowrap;
+}
+.btn-ink { border-color: var(--ink); color: var(--ink); }
+.btn-action.small, .btn-ink.small { padding: 7px 16px; }
+
+.btn-primary {
+  border: 0; background: var(--action); color: var(--paper); border-radius: 999px; padding: 8px 18px; font-weight: 700;
+}
+
+.btn-link {
+  border: 0; background: none; color: var(--action); text-decoration: underline;
+  font-size: 13px; padding: 2px 4px; border-radius: 6px;
+}
+/* Inside running text: its size, no padding. */
+.btn-link.inline { font-size: inherit; padding: 0; }
+
+.btn-action:disabled, .btn-ink:disabled, .btn-primary:disabled, .btn-link:disabled { opacity: 0.6; cursor: default; }

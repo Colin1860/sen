@@ -1,0 +1,122 @@
+<script lang="ts">
+  import type { Change, Checkout, NoteLines, Report, Rev } from './api';
+  import CheckoutNote from './CheckoutNote.svelte';
+  import NoteCard from './NoteCard.svelte';
+  import NoteComposer from './NoteComposer.svelte';
+  import RegionPane from './RegionPane.svelte';
+  import { notedLines } from './notes';
+  import { notes } from './notes.svelte';
+  import { crosses, sameCode } from './review';
+  import type { Theme } from './themes';
+  import { facts, fileName, headline, lineRange } from './words';
+
+  type Props = {
+    report: Report;
+    change: Change;
+    /** Its index in the report. */
+    index: number;
+    read: boolean;
+    wholeFile: boolean;
+    checkout: Checkout | null;
+    theme: Theme;
+    quiet: boolean;
+    ontoggleread: () => void;
+    onbrowse: (rev: Rev, path: string, line: number) => void;
+    onedit: (path: string, line: number) => void;
+  };
+  let p: Props = $props();
+
+  const heading = $derived(headline(p.change));
+  const sides = $derived([
+    { rev: 'base' as const, regions: p.change.before, word: 'Before', tone: sameCode(p.change) ? 'moved' : 'removed' },
+    { rev: 'head' as const, regions: p.change.after, word: 'After', tone: sameCode(p.change) ? 'moved' : 'added' },
+  ] as const);
+  const crossing = $derived(crosses(p.change) && !p.quiet);
+  const mine = $derived(notes.of(p.index));
+  const draftAt = $derived(notes.draft?.at ?? null);
+  const where = (at: NoteLines) =>
+    `${at.side === 'base' ? 'Before' : 'After'}, ${fileName(at.path)} ${lineRange(at.start, at.end)}`;
+</script>
+
+<main>
+  <div class="top">
+    <div>
+      <h2 class="headline">{heading[0]}</h2>
+      <p class="sub">{heading[1]}</p>
+    </div>
+    <button class="btn-action" onclick={p.ontoggleread}>{p.read ? 'Mark as unread' : 'Mark as read'}</button>
+  </div>
+
+  <div class={['panes', { single: !p.change.before.length || !p.change.after.length, 'with-crossing': crossing }]}>
+    {#each sides as s, k (s.rev)}
+      {#if k === 1 && crossing}
+        {#key p.index}
+          <div class="crossing" role="img" aria-label={p.theme.crossingLabel}>{@html p.theme.art.crossing}</div>
+        {/key}
+      {/if}
+      {#if s.regions.length}
+        <div class="side">
+          {#each s.regions as r}
+            <RegionPane
+              region={r}
+              rev={s.rev}
+              caption={`${s.word}, ${fileName(r.path)}`}
+              tone={s.tone}
+              wholeFile={p.wholeFile}
+              onopen={() => p.onbrowse(s.rev, r.path, r.item.start)}
+              onedit={s.rev === 'head' ? () => p.onedit(r.path, (r.changed[0] ?? r.item).start) : undefined}
+              noted={notedLines(notes.list, r, s.rev, p.wholeFile)}
+              onnote={(l) => notes.start({ side: s.rev, path: r.path, ...l })}
+            />
+          {/each}
+        </div>
+      {/if}
+    {/each}
+  </div>
+
+  {#if p.change.after.length}
+    <div class="checkout"><CheckoutNote checkout={p.checkout} path={p.change.after[0].path} reviewHead={p.report.head} /></div>
+  {/if}
+
+  {#if draftAt || mine.length}
+    <section class="your-notes">
+      <h3>Your notes</h3>
+      {#if draftAt}
+        <NoteComposer where={where(draftAt)} onsave={(t) => notes.save(t)} oncancel={() => (notes.draft = null)} />
+      {/if}
+      {#each mine as n (n.id)}
+        <NoteCard note={n} showWhere onchanged={notes.changed} />
+      {/each}
+    </section>
+  {/if}
+
+  <section class="facts">
+    <h3>What to know</h3>
+    {#each facts(p.change) as f}
+      <div class="fact"><b>{f.head}</b><span>{f.text}</span></div>
+    {/each}
+  </section>
+  <p class="keys">
+    j / k next and previous · f item or whole file ({p.wholeFile ? 'whole file' : 'item'}) · m mark as read · n note · b browse files
+  </p>
+</main>
+
+<style>
+  main { min-width: 0; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  .headline { font-size: 22px; margin: 0; }
+  .sub { margin: 2px 0 16px; }
+  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+  .panes.single { grid-template-columns: 1fr; }
+  .panes.with-crossing { grid-template-columns: 1fr 104px 1fr; gap: 12px; }
+  .crossing { align-self: center; width: 104px; height: 98px; border-radius: 14px; overflow: hidden; }
+  .crossing :global(svg) { width: 104px; height: 98px; display: block; }
+  .side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .checkout { margin-top: 8px; }
+  .your-notes { margin-top: 24px; max-width: 760px; display: flex; flex-direction: column; gap: 10px; }
+  .your-notes h3 { font-size: 16px; margin: 0; }
+  .facts { margin-top: 24px; max-width: 760px; }
+  .facts h3 { font-size: 16px; margin: 0 0 6px; }
+  .fact { display: grid; grid-template-columns: 120px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--hair); }
+  .keys { color: var(--sub); font-size: 13px; margin-top: 24px; }
+</style>

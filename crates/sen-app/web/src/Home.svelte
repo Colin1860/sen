@@ -86,11 +86,11 @@
       {#if openError[r.id]}<p class="note error">{openError[r.id]}</p>{/if}
     </div>
     <div class="actions">
-      <button class="primary" disabled={opening !== null} onclick={() => open(r)}>
+      <button class="btn-primary" disabled={opening !== null} onclick={() => open(r)}>
         {opening === r.id ? 'Opening…' : list?.current === r.id ? 'Back to it' : 'Open'}
       </button>
-      <button class="plain" onclick={() => check(r)}>Check for new commits</button>
-      <button class="plain" onclick={() => archive(r, !r.archived)}>{r.archived ? 'Unarchive' : 'Archive'}</button>
+      <button class="btn-link" onclick={() => check(r)}>Check for new commits</button>
+      <button class="btn-link" onclick={() => archive(r, !r.archived)}>{r.archived ? 'Unarchive' : 'Archive'}</button>
     </div>
   </li>
 {/snippet}
@@ -113,7 +113,7 @@
       {#each active as r (r.id)}{@render card(r)}{/each}
     </ul>
     {#if archived.length}
-      <button class="plain toggle" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)}>
+      <button class="btn-link toggle" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)}>
         {showArchived ? 'Hide' : 'Show'} archived ({archived.length})
       </button>
       {#if showArchived}
@@ -147,11 +147,6 @@
   .bar { width: 200px; height: 8px; border-radius: 4px; background: var(--hair2); overflow: hidden; }
   .bar div { height: 100%; background: var(--tick); }
   .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; flex: none; }
-  .primary {
-    border: 0; background: var(--action); color: var(--paper); border-radius: 999px; padding: 8px 18px; font-weight: 700;
-  }
-  .primary:disabled { opacity: 0.6; cursor: progress; }
-  .plain { border: 0; background: none; color: var(--action); text-decoration: underline; font-size: 13px; padding: 2px 4px; }
   .toggle { margin: 16px 0 8px; }
   .archived { opacity: 0.8; }
   .note { margin: 8px 0 0; font-size: 13px; color: var(--sub); }

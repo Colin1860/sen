@@ -56,17 +56,37 @@ export type GrepHit = { path: string; line: number; text: string };
 // The per-run token comes in the URL fragment, which the browser never sends to a server.
 const token = new URLSearchParams(location.hash.slice(1)).get('t') ?? '';
 
-async function get(path: string, params: Record<string, string> = {}): Promise<Response> {
+// Two kinds of call. Reads resolve to data and throw on failure (a 404 may mean "none").
+// Actions resolve to an error message for the reader, or null when they worked.
+
+async function request(method: string, path: string, body?: unknown, params: Record<string, string> = {}) {
   const q = new URLSearchParams(params).toString();
-  const res = await fetch(`./api/${path}${q ? `?${q}` : ''}`, { headers: { 'x-sen-token': token } });
-  if (!res.ok && res.status !== 404) throw new Error(`${path}: ${res.status} ${await res.text()}`);
+  return fetch(`./api/${path}${q ? `?${q}` : ''}`, {
+    method,
+    headers: { 'x-sen-token': token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+/** A read; `null` on 404 when `missing` says that means "none". */
+async function read(path: string, params?: Record<string, string>, missing?: 'null'): Promise<Response | null> {
+  const res = await request('GET', path, undefined, params);
+  if (res.status === 404 && missing) return null;
+  if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
   return res;
+}
+const readJson = async <T>(path: string, params?: Record<string, string>): Promise<T> =>
+  (await read(path, params))!.json();
+
+/** An action: an error message, or null. */
+async function act(method: string, path: string, body?: unknown): Promise<string | null> {
+  const res = await request(method, path, body);
+  return res.ok ? null : (await res.text()) || `${res.status}`;
 }
 
 /** The review open now, or null when none is (the dashboard). */
 export async function report(): Promise<Report | null> {
-  const res = await get('report');
-  return res.status === 404 ? null : res.json();
+  return (await read('report', undefined, 'null'))?.json() ?? null;
 }
 
 const files = new Map<string, Promise<string | null>>();
@@ -79,64 +99,27 @@ export function clearCache() {
 /** A file's text at base or head; `null` if it does not exist there. Cached. */
 export function file(rev: Rev, path: string): Promise<string | null> {
   const key = `${rev}:${path}`;
-  if (!files.has(key)) {
-    files.set(key, get('file', { rev, path }).then((r) => (r.status === 404 ? null : r.text())));
-  }
+  if (!files.has(key)) files.set(key, read('file', { rev, path }, 'null').then((r) => r?.text() ?? null));
   return files.get(key)!;
 }
 
-export async function fileList(rev: Rev): Promise<string[]> {
-  return (await get('files', { rev })).json();
-}
-
-export async function search(rev: Rev, q: string): Promise<{ hits: GrepHit[]; truncated: boolean }> {
-  return (await get('search', { rev, q })).json();
-}
+export const fileList = (rev: Rev) => readJson<string[]>('files', { rev });
+export const search = (rev: Rev, q: string) =>
+  readJson<{ hits: GrepHit[]; truncated: boolean }>('search', { rev, q });
 
 export type Prefs = { theme: string | null; quiet: boolean };
-
-export async function prefs(): Promise<Prefs> {
-  return (await get('prefs')).json();
-}
-
-export async function savePrefs(p: Prefs): Promise<void> {
-  await fetch('./api/prefs', {
-    method: 'PUT',
-    headers: { 'x-sen-token': token, 'content-type': 'application/json' },
-    body: JSON.stringify(p),
-  });
-}
+export const prefs = () => readJson<Prefs>('prefs');
+export const savePrefs = (p: Prefs) => act('PUT', 'prefs', p);
 
 export type Checkout = { head: string | null; at_review_head: boolean; uncommitted: string[] };
+export const checkout = () => readJson<Checkout>('checkout');
 
-export async function checkout(): Promise<Checkout> {
-  return (await get('checkout')).json();
-}
-
-/** Opens VS Code on the user's own checkout. Resolves to an error message, or null. */
-export async function openInEditor(path: string, line: number): Promise<string | null> {
-  const res = await fetch('./api/open', {
-    method: 'POST',
-    headers: { 'x-sen-token': token, 'content-type': 'application/json' },
-    body: JSON.stringify({ path, line }),
-  });
-  return res.ok ? null : await res.text();
-}
+/** Opens VS Code on the user's own checkout. */
+export const openInEditor = (path: string, line: number) => act('POST', 'open', { path, line });
 
 export type Marks = { saved: boolean; read: string[] };
-
-export async function marks(): Promise<Marks> {
-  return (await get('marks')).json();
-}
-
-export async function setMark(id: string, read: boolean): Promise<void> {
-  const res = await fetch('./api/marks', {
-    method: 'POST',
-    headers: { 'x-sen-token': token, 'content-type': 'application/json' },
-    body: JSON.stringify({ id, read }),
-  });
-  if (!res.ok) throw new Error(`saving read mark: ${res.status} ${await res.text()}`);
-}
+export const marks = () => readJson<Marks>('marks');
+export const setMark = (id: string, read: boolean) => act('POST', 'marks', { id, read });
 
 export type ReviewItem = {
   id: number;
@@ -153,18 +136,15 @@ export type ReviewItem = {
   open_notes: number;
 };
 export type ReviewList = { saved: boolean; current: number | null; reviews: ReviewItem[] };
+export const reviews = () => readJson<ReviewList>('reviews');
+/** Opens a past review at its latest version. */
+export const openReview = (id: number) => act('POST', `reviews/${id}/open`);
+export const archiveReview = (id: number, archived: boolean) => act('POST', `reviews/${id}/archive`, { archived });
 
-export async function reviews(): Promise<ReviewList> {
-  return (await get('reviews')).json();
-}
-
-async function post(path: string, body?: unknown): Promise<string | null> {
-  const res = await fetch(`./api/${path}`, {
-    method: 'POST',
-    headers: { 'x-sen-token': token, 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  return res.ok ? null : await res.text();
+/** Whether a review has new commits; asks GitLab for an MR. An error message on failure. */
+export async function fresh(id: number): Promise<{ head: string; changed: boolean } | string> {
+  const res = await request('GET', `reviews/${id}/fresh`);
+  return res.ok ? res.json() : await res.text();
 }
 
 export type NoteAnchor = {
@@ -192,41 +172,8 @@ export type Note = {
 export type NoteList = { saved: boolean; notes: Note[] };
 export type NoteLines = { side: Rev; path: string; start: number; end: number };
 
-export async function notes(): Promise<NoteList> {
-  const res = await fetch('./api/notes', { headers: { 'x-sen-token': token } });
-  if (res.status === 404) return { saved: false, notes: [] };
-  if (!res.ok) throw new Error(`loading notes: ${res.status} ${await res.text()}`);
-  return res.json();
-}
-
-async function send(method: string, path: string, body?: unknown): Promise<Response> {
-  return fetch(`./api/${path}`, {
-    method,
-    headers: { 'x-sen-token': token, 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
-
-/** Resolves to an error message, or null. */
-export async function addNote(body: string, at: NoteLines | null): Promise<string | null> {
-  const res = await send('POST', 'notes', { body, at });
-  return res.ok ? null : await res.text();
-}
-export async function updateNote(id: number, change: { body?: string; state?: 'open' | 'done' }): Promise<string | null> {
-  const res = await send('PUT', `notes/${id}`, change);
-  return res.ok ? null : await res.text();
-}
-export async function deleteNote(id: number): Promise<string | null> {
-  const res = await send('DELETE', `notes/${id}`);
-  return res.ok ? null : await res.text();
-}
-
-/** Opens a past review at its latest version. Resolves to an error message, or null. */
-export const openReview = (id: number) => post(`reviews/${id}/open`);
-export const archiveReview = (id: number, archived: boolean) => post(`reviews/${id}/archive`, { archived });
-
-/** Whether a review has new commits; asks GitLab for an MR. */
-export async function fresh(id: number): Promise<{ head: string; changed: boolean } | string> {
-  const res = await fetch(`./api/reviews/${id}/fresh`, { headers: { 'x-sen-token': token } });
-  return res.ok ? res.json() : await res.text();
-}
+export const notes = () => readJson<NoteList>('notes');
+export const addNote = (body: string, at: NoteLines | null) => act('POST', 'notes', { body, at });
+export const updateNote = (id: number, change: { body?: string; state?: 'open' | 'done' }) =>
+  act('PUT', `notes/${id}`, change);
+export const deleteNote = (id: number) => act('DELETE', `notes/${id}`);

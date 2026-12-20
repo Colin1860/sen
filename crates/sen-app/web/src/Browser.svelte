@@ -132,7 +132,7 @@
       <div class="results">
         <p class="note">
           {searched.hits.length}{searched.truncated ? '+' : ''} lines with “{searched.q}” {searched.rev === 'base' ? 'before' : 'after'}
-          <button class="link" onclick={() => (searched = null)}>clear</button>
+          <button class="btn-link inline" onclick={() => (searched = null)}>clear</button>
         </p>
         {#if searched.rev !== rev}
           <p class="note">These results are for the other version.</p>
@@ -166,12 +166,12 @@
 
   <main>
     <div class="bar">
-      <button class="outline" onclick={onback}>Back to review</button>
+      <button class="btn-ink small" onclick={onback}>Back to review</button>
       {#if path}
         <h2 class="code">{path}</h2>
       {/if}
       {#if path && rev === 'head' && text}
-        <button class="outline" onclick={() => onedit(path!, line ?? 1)}>Open in VS Code</button>
+        <button class="btn-ink small" onclick={() => onedit(path!, line ?? 1)}>Open in VS Code</button>
       {/if}
       <span class={['badge', rev]}>{rev === 'base' ? 'Before' : 'After'} · {short(rev)}</span>
     </div>
@@ -186,7 +186,7 @@
       {:else if text === null}
         <p class="note big">
           {path} does not exist {rev === 'base' ? 'before' : 'after'} this change, or is not a text file.
-          <button class="link" onclick={() => go({ rev: rev === 'base' ? 'head' : 'base' })}>
+          <button class="btn-link inline" onclick={() => go({ rev: rev === 'base' ? 'head' : 'base' })}>
             Open the {rev === 'base' ? 'after' : 'before'} version
           </button>
         </p>
@@ -238,7 +238,6 @@
   .match.on { background: var(--paper); font-weight: 700; }
   .note { color: var(--sub); font-size: 13px; margin: 4px 0; }
   .note.big { font-size: 15px; padding: 20px; }
-  .link { border: 0; background: none; padding: 0; color: var(--action); text-decoration: underline; font-size: inherit; }
 
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 12px; }
   .bar { display: flex; align-items: center; gap: 14px; }
@@ -247,10 +246,6 @@
   .badge { border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 700; white-space: nowrap; border: 1px solid var(--border); }
   .badge.base { background: var(--del); }
   .badge.head { background: var(--add); }
-  .outline {
-    border: 1.5px solid var(--ink); color: var(--ink); background: none;
-    border-radius: 999px; padding: 7px 16px; font-weight: 700; white-space: nowrap;
-  }
   .file { flex: 1; min-height: 0; background: var(--paper); border-radius: 14px; overflow: hidden; }
   kbd { font-family: var(--font-code); border: 1px solid var(--hair); border-radius: 4px; padding: 0 4px; }
 </style>

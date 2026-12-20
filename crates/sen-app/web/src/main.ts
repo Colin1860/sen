@@ -1,4 +1,5 @@
 import './theme.css';
+import './ui.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { loadFonts } from './fonts';

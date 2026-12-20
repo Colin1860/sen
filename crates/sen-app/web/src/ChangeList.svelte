@@ -1,0 +1,53 @@
+<script lang="ts">
+  import type { Change, Report } from './api';
+  import { GROUPS } from './review';
+  import { fileName, groupOf, groupTitles, name, subtitle, type Group } from './words';
+
+  type Props = {
+    report: Report;
+    ordered: (readonly [Change, number])[];
+    /** The change on screen, if any. */
+    selected: number | null;
+    read: Set<number>;
+    onselect: (i: number) => void;
+  };
+  let { report, ordered, selected, read, onselect }: Props = $props();
+
+  const inGroup = (g: Group) => ordered.filter(([c]) => groupOf(c) === g);
+</script>
+
+<aside>
+  {#each GROUPS as g}
+    {#if inGroup(g).length}
+      <h2>{groupTitles[g]}</h2>
+      {#each inGroup(g) as [c, i] (i)}
+        <button class={['item', { on: i === selected }]} onclick={() => onselect(i)}>
+          <span class="code">{name(c)}</span>
+          <small>{subtitle(c)}</small>
+          {#if read.has(i)}<span class="tick" aria-label="read">✓</span>{/if}
+        </button>
+      {/each}
+    {/if}
+  {/each}
+  {#if report.skipped.length}
+    <h2>Not shown</h2>
+    {#each report.skipped as s}
+      <p class="skipped"><span class="code">{fileName(s.path)}</span> <small>{s.reason}</small></p>
+    {/each}
+  {/if}
+</aside>
+
+<style>
+  h2 { font-size: 15px; margin: 18px 0 6px 12px; }
+  h2:first-child { margin-top: 4px; }
+  .item {
+    display: grid; grid-template-columns: 1fr auto; width: 100%; min-height: 48px; text-align: left;
+    background: transparent; border: 0; border-radius: 10px; padding: 6px 12px; color: var(--ink);
+  }
+  .item:hover { background: var(--hover); }
+  .item.on { background: var(--paper); }
+  .item small { grid-column: 1; color: var(--sub); font-size: 13px; }
+  .item .tick { grid-row: 1 / 3; grid-column: 2; align-self: center; color: var(--tick); font-weight: 700; }
+  .skipped { margin: 4px 12px; }
+  .skipped small { color: var(--sub); }
+</style>

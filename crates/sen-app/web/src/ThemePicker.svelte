@@ -19,7 +19,7 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && (open = false)} />
 
 <div class="picker">
-  <button class="pill" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>Theme</button>
+  <button class="btn-pill" aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>Theme</button>
   {#if open}
     <div class="menu" role="menu">
       {#each options as o (o.id)}
@@ -38,7 +38,6 @@
 
 <style>
   .picker { position: relative; }
-  .pill { background: var(--paper); border: 0; border-radius: 999px; padding: 10px 20px; font-weight: 700; color: var(--ink); }
   .menu {
     position: absolute; right: 0; top: calc(100% + 8px); z-index: 10; width: 320px;
     background: var(--paper); border: 1px solid var(--hair); border-radius: 14px; padding: 6px;

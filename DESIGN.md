@@ -367,17 +367,23 @@ pub struct Claim {
     pub before: Vec<Span>, // many-to-many, so that extract
     pub after: Vec<Span>,  // and inline fit later
     pub relation: Relation,
-    pub label: String, // "function area"
+    pub label: String,          // "area"
+    pub kind: Option<String>,   // "function"
+    pub parent: Option<String>, // "impl Shape"
 }
 
 pub enum Relation { Same, Moved, Renamed, Reordered, Edited, Extracted, Inlined, Added, Deleted }
 
-pub trait Backend {
+pub trait Backend: Send + Sync {
     fn name(&self) -> &str;
     /// Sees all files at once: moves cross file boundaries.
     fn analyze(&self, files: &[FilePair]) -> eyre::Result<Vec<Claim>>;
+    /// The items of one file, to name and find code (notes); never to decide a verdict.
+    fn items(&self, path: &str, text: &str) -> Vec<Item>;
 }
 ```
+
+One backend instance serves the whole run (the review on screen, the dashboard, notes).
 
 Errors use `eyre` throughout, not `anyhow`.
 
@@ -472,6 +478,8 @@ Other observations:
 - Nix: reordered attributes are reported as `Reordered`.
 
 ## Verification checks (ours)
+
+Each language's checks sit behind one interface, `check::Language` in sen-core: is this one whole item, compare two versions of it, which lines are only whitespace or comments, which names now mean something else after a move, and which lines are imports. Every answer may be "cannot tell", and then nothing is taken on trust. Accounting asks `check::language_of(path)` and knows no language itself. Adding Python, Nix or YAML means one new implementation, `check/<language>/`, and one line in `language_of`.
 
 | Language | Check | Notes |
 |---|---|---|

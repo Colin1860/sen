@@ -1,6 +1,6 @@
 <script lang="ts">
   import { deleteNote, updateNote, type Note } from './api';
-  import { fileName, KIND_WORD } from './words';
+  import { fileName, KIND_WORD, lineRange } from './words';
 
   type Props = {
     note: Note;
@@ -46,13 +46,12 @@
 
   const a = $derived(note.anchor);
   const p = $derived(note.place);
-  const lines = (s: number, e: number) => (s === e ? `line ${s}` : `lines ${s}–${e}`);
   const item = $derived(a?.item ? `${a.kind ? (KIND_WORD[a.kind] ?? a.kind) + ' ' : ''}${a.item}` : null);
   const where = $derived.by(() => {
     if (!a) return 'On the whole review';
     const side = a.side === 'before' ? 'Before' : 'After';
-    if (p && p.status !== 'lost') return `${side}, ${fileName(p.path)} ${lines(p.start, p.end)}${item ? ` · ${item}` : ''}`;
-    return `${side}, ${fileName(a.path)} ${lines(a.start, a.end)}${item ? ` · ${item}` : ''}`;
+    if (p && p.status !== 'lost') return `${side}, ${fileName(p.path)} ${lineRange(p.start, p.end)}${item ? ` · ${item}` : ''}`;
+    return `${side}, ${fileName(a.path)} ${lineRange(a.start, a.end)}${item ? ` · ${item}` : ''}`;
   });
   const status = $derived.by(() => {
     if (!p) return null;
@@ -60,7 +59,7 @@
       case 'here':
         return null;
       case 'moved':
-        return { word: 'Moved', text: `The code is now in ${p.path} at ${lines(p.start, p.end)}.` };
+        return { word: 'Moved', text: `The code is now in ${p.path} at ${lineRange(p.start, p.end)}.` };
       case 'changed':
         return { word: 'Code changed', text: `The lines you wrote this on changed. Shown on the whole ${item ?? 'item'}.` };
       case 'lost':
@@ -83,18 +82,18 @@
     <!-- svelte-ignore a11y_autofocus -->
     <textarea bind:value={text} onkeydown={onKey} rows="3" autofocus aria-label="Note"></textarea>
     <div class="actions">
-      <button class="primary" disabled={busy || !text.trim()} onclick={save}>Save</button>
-      <button class="plain" onclick={() => (editing = false)}>Cancel</button>
+      <button class="btn-primary" disabled={busy || !text.trim()} onclick={save}>Save</button>
+      <button class="btn-link" onclick={() => (editing = false)}>Cancel</button>
     </div>
   {:else}
     <p class="body">{note.body}</p>
     <div class="actions">
-      {#if onjump && p?.status !== 'lost'}<button class="plain" onclick={onjump}>Show code</button>{/if}
-      <button class="plain" disabled={busy} onclick={() => run(() => updateNote(note.id, { state: note.state === 'done' ? 'open' : 'done' }))}>
+      {#if onjump && p?.status !== 'lost'}<button class="btn-link" onclick={onjump}>Show code</button>{/if}
+      <button class="btn-link" disabled={busy} onclick={() => run(() => updateNote(note.id, { state: note.state === 'done' ? 'open' : 'done' }))}>
         {note.state === 'done' ? 'Reopen' : 'Done'}
       </button>
-      <button class="plain" onclick={startEdit}>Edit</button>
-      <button class="plain" disabled={busy} onclick={remove}>Delete</button>
+      <button class="btn-link" onclick={startEdit}>Edit</button>
+      <button class="btn-link" disabled={busy} onclick={remove}>Delete</button>
     </div>
   {/if}
 </article>
@@ -114,12 +113,4 @@
     border: 1px solid var(--hair); background: var(--ground); color: var(--ink); resize: vertical;
   }
   .actions { display: flex; gap: 4px; margin-top: 6px; }
-  .plain {
-    border: 0; background: none; color: var(--action); font-size: 13px; text-decoration: underline;
-    padding: 4px 6px; border-radius: 6px;
-  }
-  .primary {
-    border: 0; background: var(--action); color: var(--paper); font-weight: 700; border-radius: 999px; padding: 6px 16px;
-  }
-  .primary:disabled { opacity: 0.6; }
 </style>

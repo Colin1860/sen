@@ -42,9 +42,9 @@
   <header>
     <span>{caption}</span>
     <span class="actions">
-      {#if onnote}<button class="open" onclick={note} title="Select lines first, or press n in the code">{selection ? 'Note on selection' : 'Note'}</button>{/if}
-      {#if onopen}<button class="open" onclick={onopen}>Open file</button>{/if}
-      {#if onedit}<button class="open" onclick={onedit}>VS Code</button>{/if}
+      {#if onnote}<button class="btn-link" onclick={note} title="Select lines first, or press n in the code">{selection ? 'Note on selection' : 'Note'}</button>{/if}
+      {#if onopen}<button class="btn-link" onclick={onopen}>Open file</button>{/if}
+      {#if onedit}<button class="btn-link" onclick={onedit}>VS Code</button>{/if}
     </span>
   </header>
   {#if text === undefined}
@@ -63,10 +63,6 @@
   header {
     display: flex; justify-content: space-between; align-items: center; gap: 8px;
     padding: 8px 12px 8px 16px; border-bottom: 1px solid var(--hair2); font-size: 14px; min-height: 45px;
-  }
-  .open {
-    border: 0; background: none; color: var(--action); font-size: 13px; text-decoration: underline;
-    padding: 4px 6px; border-radius: 6px;
   }
   .note { padding: 16px; margin: 0; color: var(--sub); }
 </style>
