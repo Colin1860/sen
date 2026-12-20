@@ -110,3 +110,37 @@ fn checkout_head_and_uncommitted_files() {
     dirty.sort();
     assert_eq!(dirty, [Path::new("a.rs"), Path::new("b.rs")]);
 }
+
+#[test]
+fn fetches_objects_without_writing_refs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (up, d) = (tmp.path().join("upstream"), tmp.path().join("clone"));
+    std::fs::create_dir(&up).unwrap();
+    git(&up, &["init", "-q", "-b", "main"]);
+    std::fs::write(up.join("a.rs"), "1\n").unwrap();
+    git(&up, &["add", "."]);
+    git(&up, &["commit", "-qm", "one"]);
+    git(tmp.path(), &["clone", "-q", up.to_str().unwrap(), d.to_str().unwrap()]);
+
+    // A merge request head that exists only under refs/merge-requests upstream.
+    std::fs::write(up.join("a.rs"), "2\n").unwrap();
+    git(&up, &["commit", "-qam", "two"]);
+    let mr_head = git(&up, &["rev-parse", "HEAD"]);
+    git(&up, &["update-ref", "refs/merge-requests/1/head", &mr_head]);
+    git(&up, &["reset", "-q", "--hard", "HEAD~1"]);
+
+    let repo = Repo::open(&d).unwrap();
+    assert_eq!(repo.remotes().unwrap(), [("origin".to_owned(), up.to_str().unwrap().to_owned())]);
+    assert!(!repo.has_commit(&mr_head));
+    let refs_before = git(&d, &["for-each-ref"]);
+    let head_before = git(&d, &["rev-parse", "HEAD"]);
+
+    repo.fetch_objects("origin", &["refs/merge-requests/1/head"]).unwrap();
+
+    assert!(repo.has_commit(&mr_head));
+    assert_eq!(git(&d, &["for-each-ref"]), refs_before);
+    assert_eq!(git(&d, &["rev-parse", "HEAD"]), head_before);
+    assert!(!d.join(".git/FETCH_HEAD").exists());
+    assert!(repo.fetch_objects("--upload-pack=x", &["main"]).is_err());
+    assert!(repo.fetch_objects("origin", &["main:refs/heads/evil"]).is_err());
+}

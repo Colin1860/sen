@@ -206,6 +206,48 @@ impl Repo {
         Ok(out.split(|&b| b == 0).filter(|p| !p.is_empty()).map(path_from_bytes).collect())
     }
 
+    /// `(name, fetch URL)` of every remote.
+    pub fn remotes(&self) -> Result<Vec<(String, String)>> {
+        let out = self.command(&["config", "-z", "--get-regexp", r"^remote\..*\.url$"]).output().wrap_err("running git")?;
+        // Exit code 1: no remotes.
+        if !out.status.success() {
+            return Ok(Vec::new());
+        }
+        Ok(out
+            .stdout
+            .split(|&b| b == 0)
+            .filter_map(|e| {
+                let e = std::str::from_utf8(e).ok()?;
+                let (key, url) = e.split_once('\n')?;
+                let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
+                Some((name.to_owned(), url.to_owned()))
+            })
+            .collect())
+    }
+
+    /// Whether the repository has this commit.
+    pub fn has_commit(&self, oid: &str) -> bool {
+        !oid.starts_with('-')
+            && self
+                .command(&["cat-file", "-e", &format!("{oid}^{{commit}}")])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+    }
+
+    /// Downloads the objects for `refs` from `remote` without creating or moving any ref and
+    /// without writing FETCH_HEAD. The working tree and index are not touched.
+    pub fn fetch_objects(&self, remote: &str, refs: &[&str]) -> Result<()> {
+        ensure!(!remote.starts_with('-'), "remote may not start with '-': {remote}");
+        ensure!(refs.iter().all(|r| !r.starts_with('-') && !r.contains(':')), "unexpected ref to fetch");
+        let mut args = vec![
+            "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+            "--no-auto-gc", "--no-auto-maintenance", "--end-of-options", remote,
+        ];
+        args.extend_from_slice(refs);
+        self.git(&args).map(drop)
+    }
+
     fn command(&self, args: &[&str]) -> Command {
         command_in(&self.root, args)
     }

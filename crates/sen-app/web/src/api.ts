@@ -19,8 +19,17 @@ export type Verdict =
   | { kind: 'Renamed'; renames: Rename[]; caveats: Caveat[] }
   | { kind: 'Cosmetic'; evidence: Evidence; caveats: Caveat[] };
 export type Change = { label: string | null; before: Region[]; after: Region[]; verdict: Verdict };
+export type MergeRequest = {
+  iid: number;
+  title: string;
+  author: string;
+  web_url: string;
+  source_branch: string;
+  target_branch: string;
+};
 export type Report = {
   title: string;
+  mr: MergeRequest | null;
   base: string;
   head: string;
   backend: string | null;

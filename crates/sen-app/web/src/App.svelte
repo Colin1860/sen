@@ -161,7 +161,14 @@
   {#if !quiet}<div class="art" aria-hidden="true">{@html theme.art.header}</div>{/if}
   <div class="title">
     <h1>{report?.title ?? 'Chihiro'}</h1>
-    {#if report}<p>{report.base.slice(0, 10)} to {report.head.slice(0, 10)}</p>{/if}
+    {#if report?.mr}
+      <p>
+        by {report.mr.author} · <code>{report.mr.source_branch}</code> into <code>{report.mr.target_branch}</code> ·
+        <a href={report.mr.web_url} target="_blank" rel="noreferrer noopener">GitLab</a>
+      </p>
+    {:else if report}
+      <p>{report.base.slice(0, 10)} to {report.head.slice(0, 10)}</p>
+    {/if}
   </div>
   {#if report && total > 0}
     {#if total <= MAX_LANTERNS}
@@ -322,7 +329,9 @@
   .sky > :not(.art) { position: relative; }
   .title { flex: 1; min-width: 0; }
   h1 { font-size: 18px; margin: 0; color: var(--ht); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .title p { margin: 2px 0 0; font-size: 14px; color: var(--hs); }
+  .title p { margin: 2px 0 0; font-size: 14px; color: var(--hs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title a { color: inherit; }
+  .title code { font-size: 12.5px; }
   .lanterns { display: flex; align-items: flex-start; height: 50px; }
   .lantern { padding: 0; border: 0; background: none; width: 40px; height: 50px; }
   .bar { width: 200px; height: 10px; border-radius: 5px; background: var(--paper); overflow: hidden; }

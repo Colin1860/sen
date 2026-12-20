@@ -1,4 +1,4 @@
-//! Runs the analysis for a range of commits: read both sides from git, ask the backend,
+//! Runs the analysis for two commits: read both sides from git, ask the backend,
 //! account for every changed line.
 
 use std::path::PathBuf;
@@ -11,8 +11,10 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 pub struct Report {
-    /// What is being reviewed, for example the range as given.
+    /// What is being reviewed: the merge request's title, or the range as given.
     pub title: String,
+    /// Set when reviewing a GitLab merge request.
+    pub mr: Option<sen_gitlab::MergeRequest>,
     pub base: Oid,
     pub head: Oid,
     pub backend: Option<String>,
@@ -37,11 +39,12 @@ pub struct Skipped {
 
 pub fn analyze(
     repo: &Repo,
-    range: &str,
+    (base, head): (Oid, Oid),
+    title: String,
+    mr: Option<sen_gitlab::MergeRequest>,
     backend: Option<&dyn Backend>,
     grouping: Grouping,
 ) -> Result<Report> {
-    let (base, head) = resolve_range(repo, range)?;
     let raw = repo.changed_files(&base, &head)?;
     let (pairs, skipped) = load_pairs(repo, &raw)?;
     let claims = match backend {
@@ -49,7 +52,8 @@ pub fn analyze(
         None => Vec::new(),
     };
     Ok(Report {
-        title: range.to_owned(),
+        title,
+        mr,
         files: raw.iter().map(file_info).collect(),
         changes: sen_core::account(&pairs, &claims, grouping),
         backend: backend.map(|b| b.name().to_owned()),
@@ -59,7 +63,8 @@ pub fn analyze(
     })
 }
 
-fn resolve_range(repo: &Repo, range: &str) -> Result<(String, String)> {
+/// `A..B` compares A with B; `A...B` compares their merge base with B.
+pub fn resolve_range(repo: &Repo, range: &str) -> Result<(String, String)> {
     if let Some((a, b)) = range.split_once("...") {
         let head = repo.resolve(b)?;
         let base = repo.merge_base(&repo.resolve(a)?, &head)?;

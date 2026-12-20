@@ -1,4 +1,4 @@
-//! `sen`: review a range of commits in a local git repository.
+//! `sen`: review a GitLab merge request, or a range of commits, in a local git repository.
 
 mod analysis;
 mod server;
@@ -6,7 +6,8 @@ mod server;
 use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
-use eyre::Result;
+use eyre::{Result, WrapErr as _, bail};
+use sen_gitlab::{MergeRequest, MrUrl};
 use sen_core::Change;
 use sen_core::account::Grouping;
 use sen_repo::Repo;
@@ -16,9 +17,12 @@ use crate::analysis::Report;
 #[derive(Parser)]
 #[command(version, about = "Shows what only moved, what only looks different and what needs reading.")]
 struct Cli {
-    /// Commits to compare: `A..B` compares A with B, `A...B` compares their merge base with B.
+    /// A GitLab merge request URL. Run sen in a clone of that project (or pass --repo).
+    #[arg(required_unless_present = "range", conflicts_with = "range")]
+    mr: Option<String>,
+    /// Commits to compare instead: `A..B` compares A with B, `A...B` compares their merge base with B.
     #[arg(long)]
-    range: String,
+    range: Option<String>,
     /// Print the full report as JSON instead of opening the review page.
     #[arg(long, conflicts_with = "text")]
     json: bool,
@@ -65,9 +69,19 @@ fn main() -> Result<()> {
         Group::Item => Grouping::Item,
         Group::Hunk => Grouping::Hunk,
     };
+    let (commits, title, mr) = match (&cli.mr, &cli.range) {
+        (Some(url), _) => {
+            let mr = merge_request(&repo, url)?;
+            ((mr.base_sha.clone(), mr.head_sha.clone()), format!("!{} {}", mr.iid, mr.title), Some(mr))
+        }
+        (None, Some(range)) => (analysis::resolve_range(&repo, range)?, range.clone(), None),
+        (None, None) => unreachable!("clap requires one"),
+    };
     let report = analysis::analyze(
         &repo,
-        &cli.range,
+        commits,
+        title,
+        mr,
         backend.as_ref().map(|b| b as &dyn sen_core::Backend),
         grouping,
     )?;
@@ -82,10 +96,43 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// Asks GitLab which commits the merge request compares, and fetches them into the local
+/// clone if they are missing. Fetching downloads objects only: no ref, branch or file in the
+/// checkout changes.
+fn merge_request(repo: &Repo, url: &str) -> Result<MergeRequest> {
+    let url = MrUrl::parse(url)?;
+    let remotes = repo.remotes()?;
+    let Some((remote, _)) = remotes.iter().find(|(_, u)| sen_gitlab::remote_matches(u, &url)) else {
+        bail!(
+            "{} is not a clone of {}/{}: none of its remotes points there. Run sen in a clone of that project, or pass --repo.",
+            repo.root().display(),
+            url.host,
+            url.project
+        );
+    };
+    let mr = sen_gitlab::fetch(&url)?;
+    let have = |r: &Repo| r.has_commit(&mr.base_sha) && r.has_commit(&mr.head_sha);
+    if !have(repo) {
+        eprintln!("Fetching !{} from {remote}…", mr.iid);
+        let mr_ref = format!("refs/merge-requests/{}/head", mr.iid);
+        let target = format!("refs/heads/{}", mr.target_branch);
+        repo.fetch_objects(remote, &[&mr_ref, &target]).wrap_err("fetching the merge request")?;
+        // The base may have left the target branch (force push); ask for it by id.
+        if !repo.has_commit(&mr.base_sha) {
+            repo.fetch_objects(remote, &[&mr.base_sha]).wrap_err("fetching the merge request's base")?;
+        }
+    }
+    if !have(repo) {
+        bail!("{remote} did not have the commits of !{} ({} and {})", mr.iid, &mr.base_sha[..12], &mr.head_sha[..12]);
+    }
+    Ok(mr)
+}
+
 fn print_summary(r: &Report) {
     let lines = |c: &Change| -> usize {
         c.before.iter().chain(&c.after).flat_map(|r| &r.changed).map(|l| l.end - l.start + 1).sum()
     };
+    println!("{}", r.title);
     println!("{}..{}: {} files, {} changes", &r.base[..12], &r.head[..12], r.files.len(), r.changes.len());
     for c in &r.changes {
         let at = c.after.iter().chain(&c.before).find(|r| !r.changed.is_empty()).expect("changed lines");

@@ -16,6 +16,7 @@ eyre.workspace = true
 clap = { version = "4.6.10", features = ["derive"] }
 sen-core.workspace = true
 sen-repo.workspace = true
+sen-gitlab.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sen-backend-sem.workspace = true

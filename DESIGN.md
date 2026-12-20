@@ -2,7 +2,7 @@
 
 A personal, local review tool for GitLab merge requests. It shows what only moved, what only looks different and what really needs reading, keeps private review notes, and shows the assembly and heap allocations of selected Rust code. It only reads from GitLab.
 
-Status: milestones 1 and 2 are implemented (`sen --range A..B [--json]`), and milestone 3 except `sen <MR url>`; the rest is design. "Verified" below means run on 2026-12-20 with tiny fixtures, using `sem-core` 0.30.1 and Rust 1.97 on x86_64 Linux, unless it says otherwise. Re-check on upgrade. sem-core 0.30.1 also builds and passes the regression fixtures on aarch64 macOS.
+Status: milestones 1 and 2 are implemented (`sen --range A..B [--json]`), milestone 3 (`sen <MR url>`, the review page); the rest is design. "Verified" below means run on 2026-12-20 with tiny fixtures, using `sem-core` 0.30.1 and Rust 1.97 on x86_64 Linux, unless it says otherwise. Re-check on upgrade. sem-core 0.30.1 also builds and passes the regression fixtures on aarch64 macOS.
 
 ## Goals
 
@@ -511,7 +511,7 @@ If the sandbox cannot be started from outside, either run `sen` inside it and fo
 
 1. **Done.** `sen --range A..B --json` on a local repo: list changed files, mark all lines `Unexplained`. `A...B` compares the merge base with B. Binary files and submodules are listed as skipped.
 2. **Done.** Accounting, `Backend` trait, `sem-core` adapter with pooled entities, and the Rust check. Report moved, cosmetic, renamed and unexplained lines. Also `--group item|hunk` and `--backend sem|none`.
-3. **Done, except `sen <MR url>`.** Minimal web UI: grouped changes, each as a whole item before/after, plus browsing and searching any file at both versions. Add `sen <MR url>` and the "Open in VS Code" button. All three themes, the picker and quiet mode are in.
+3. **Done.** Minimal web UI: grouped changes, each as a whole item before/after, plus browsing and searching any file at both versions. Add `sen <MR url>` and the "Open in VS Code" button. All three themes, the picker and quiet mode are in.
 4. Notes and reviewed marks, with re-anchoring, and go to definition / callers by name. **This is the version to use on real MRs.**
 5. Effects engine, for one crate on the host target, with before/after. Locks step 1 first, then system calls, panics and allocations on the same call graph.
 6. Locks steps 2 and 3: work done under a lock, then lock order. Add the list of real-time functions, and the target that ships.
@@ -567,5 +567,5 @@ After milestone 4, use it on 5-10 real MRs and let the misses set the order of t
 - Lock files (`Cargo.lock`, `flake.lock`, `package-lock.json`, …): one needs-reading change per file, shown whole.
 - Import caveats compare what a name means, not how it is written: `crate::`, `self::` and `super::` are resolved against the module path, and names defined in the item's old file count as imported from there.
 - Open in VS Code uses the user's own checkout (see above).
-- `sen <MR url>`: token from `GITLAB_TOKEN`, else from the `glab` CLI; HTTP through `ureq`.
+- `sen <MR url>`: token from `GITLAB_TOKEN`, else from the `glab` CLI; HTTP through `ureq`, https only, no redirects. One API call gives title, author and GitLab's `base_sha`/`head_sha`. sen must run in a clone of the project (a remote must point at it). Missing commits are fetched with `git fetch --no-write-fetch-head` of `refs/merge-requests/<iid>/head` and the target branch: objects only, no ref, branch or file in the checkout changes.
 - Commits: one whenever there is something new to try in the binary.
