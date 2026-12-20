@@ -60,11 +60,18 @@ async function get(path: string, params: Record<string, string> = {}): Promise<R
   return res;
 }
 
-export async function report(): Promise<Report> {
-  return (await get('report')).json();
+/** The review open now, or null when none is (the dashboard). */
+export async function report(): Promise<Report | null> {
+  const res = await get('report');
+  return res.status === 404 ? null : res.json();
 }
 
 const files = new Map<string, Promise<string | null>>();
+
+/** Forget cached files, when another review is opened. */
+export function clearCache() {
+  files.clear();
+}
 
 /** A file's text at base or head; `null` if it does not exist there. Cached. */
 export function file(rev: Rev, path: string): Promise<string | null> {
@@ -126,4 +133,42 @@ export async function setMark(id: string, read: boolean): Promise<void> {
     body: JSON.stringify({ id, read }),
   });
   if (!res.ok) throw new Error(`saving read mark: ${res.status} ${await res.text()}`);
+}
+
+export type ReviewItem = {
+  id: number;
+  kind: 'mr' | 'range';
+  title: string;
+  repo: string;
+  url: string | null;
+  head: string;
+  total: number;
+  read: number;
+  first_opened: number;
+  last_opened: number;
+  archived: boolean;
+};
+export type ReviewList = { saved: boolean; current: number | null; reviews: ReviewItem[] };
+
+export async function reviews(): Promise<ReviewList> {
+  return (await get('reviews')).json();
+}
+
+async function post(path: string, body?: unknown): Promise<string | null> {
+  const res = await fetch(`./api/${path}`, {
+    method: 'POST',
+    headers: { 'x-sen-token': token, 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return res.ok ? null : await res.text();
+}
+
+/** Opens a past review at its latest version. Resolves to an error message, or null. */
+export const openReview = (id: number) => post(`reviews/${id}/open`);
+export const archiveReview = (id: number, archived: boolean) => post(`reviews/${id}/archive`, { archived });
+
+/** Whether a review has new commits; asks GitLab for an MR. */
+export async function fresh(id: number): Promise<{ head: string; changed: boolean } | string> {
+  const res = await fetch(`./api/reviews/${id}/fresh`, { headers: { 'x-sen-token': token } });
+  return res.ok ? res.json() : await res.text();
 }

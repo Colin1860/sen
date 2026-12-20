@@ -1,24 +1,26 @@
 //! `sen`: review a GitLab merge request, or a range of commits, in a local git repository.
+//! With neither, open the dashboard of past reviews.
 
 mod analysis;
 mod server;
+mod session;
 
 use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
-use eyre::{Result, WrapErr as _, bail};
-use sen_gitlab::{MergeRequest, MrUrl};
+use eyre::{Result, bail};
 use sen_core::Change;
 use sen_core::account::Grouping;
-use sen_repo::Repo;
 
 use crate::analysis::Report;
+use crate::session::{Options, Target};
 
 #[derive(Parser)]
 #[command(version, about = "Shows what only moved, what only looks different and what needs reading.")]
 struct Cli {
     /// A GitLab merge request URL. Run sen in a clone of that project (or pass --repo).
-    #[arg(required_unless_present = "range", conflicts_with = "range")]
+    /// Without it and without --range, sen opens the dashboard of past reviews.
+    #[arg(conflicts_with = "range")]
     mr: Option<String>,
     /// Commits to compare instead: `A..B` compares A with B, `A...B` compares their merge base with B.
     #[arg(long)]
@@ -60,107 +62,54 @@ enum BackendChoice {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let repo = Repo::open(&cli.repo)?;
-    let backend = match cli.backend {
-        BackendChoice::Sem => Some(sen_backend_sem::SemCore::new()),
-        BackendChoice::None => None,
+    let opts = Options {
+        sem: matches!(cli.backend, BackendChoice::Sem),
+        grouping: match cli.group {
+            Group::Item => Grouping::Item,
+            Group::Hunk => Grouping::Hunk,
+        },
     };
-    let grouping = match cli.group {
-        Group::Item => Grouping::Item,
-        Group::Hunk => Grouping::Hunk,
+    let target = match (&cli.mr, &cli.range) {
+        (Some(url), _) => Some(Target::Mr(url.clone())),
+        (None, Some(range)) => Some(Target::Range(range.clone())),
+        (None, None) => None,
     };
-    let (commits, title, mr) = match (&cli.mr, &cli.range) {
-        (Some(url), _) => {
-            let mr = merge_request(&repo, url)?;
-            ((mr.base_sha.clone(), mr.head_sha.clone()), format!("!{} {}", mr.iid, mr.title), Some(mr))
+    if cli.json || cli.text {
+        let Some(target) = target else { bail!("--json and --text need a merge request URL or --range") };
+        let repo = session::open_repo(&cli.repo)?;
+        let report = session::analyze(&repo, &target, opts)?;
+        if cli.json {
+            serde_json::to_writer_pretty(std::io::stdout().lock(), &report)?;
+            println!();
+        } else {
+            print_summary(&report);
         }
-        (None, Some(range)) => (analysis::resolve_range(&repo, range)?, range.clone(), None),
-        (None, None) => unreachable!("clap requires one"),
-    };
-    let report = analysis::analyze(
-        &repo,
-        commits,
-        title,
-        mr,
-        backend.as_ref().map(|b| b as &dyn sen_core::Backend),
-        grouping,
-    )?;
-    if cli.json {
-        serde_json::to_writer_pretty(std::io::stdout().lock(), &report)?;
-        println!();
-    } else if cli.text {
-        print_summary(&report);
-    } else {
-        let key = match (&report.mr, &cli.range) {
-            (Some(mr), _) => format!("mr:{}", mr.web_url),
-            (None, Some(range)) => format!("range:{}:{range}", repo.root().display()),
-            (None, None) => unreachable!(),
-        };
-        let saved = remember(&repo, &report, &key);
-        server::serve(repo, report, saved, cli.port, !cli.no_open)?;
+        return Ok(());
     }
-    Ok(())
-}
 
-/// Records the review in sen's local store. If the store cannot be used, the review still
-/// opens; read marks then last only this run.
-fn remember(repo: &Repo, report: &Report, key: &str) -> Option<server::Saved> {
-    let attempt = || -> Result<server::Saved> {
-        let store = sen_store::Store::open_default()?;
-        let repo_path = repo.root().display().to_string();
-        let review = store.open_review(&sen_store::Opened {
-            key,
-            kind: if report.mr.is_some() { "mr" } else { "range" },
-            title: &report.title,
-            repo: &repo_path,
-            url: report.mr.as_ref().map(|m| m.web_url.as_str()),
-            base: &report.base,
-            head: &report.head,
-            total: report.changes.len(),
-        })?;
-        let read = store.marks(review)?.iter().filter(|id| report.change_ids.contains(id)).count();
-        store.set_progress(review, read)?;
-        Ok(server::Saved { store, review })
-    };
-    match attempt() {
-        Ok(saved) => Some(saved),
+    // The store is optional: without it the review still opens, marks last one run.
+    let store = match sen_store::Store::open_default() {
+        Ok(s) => Some(s),
         Err(e) => {
-            eprintln!("warning: read marks will not be saved: {e:#}");
+            eprintln!("warning: sen cannot open its store, so read marks and history are not saved: {e:#}");
             None
         }
-    }
-}
-
-/// Asks GitLab which commits the merge request compares, and fetches them into the local
-/// clone if they are missing. Fetching downloads objects only: no ref, branch or file in the
-/// checkout changes.
-fn merge_request(repo: &Repo, url: &str) -> Result<MergeRequest> {
-    let url = MrUrl::parse(url)?;
-    let remotes = repo.remotes()?;
-    let Some((remote, _)) = remotes.iter().find(|(_, u)| sen_gitlab::remote_matches(u, &url)) else {
-        bail!(
-            "{} is not a clone of {}/{}: none of its remotes points there. Run sen in a clone of that project, or pass --repo.",
-            repo.root().display(),
-            url.host,
-            url.project
-        );
     };
-    let mr = sen_gitlab::fetch(&url)?;
-    let have = |r: &Repo| r.has_commit(&mr.base_sha) && r.has_commit(&mr.head_sha);
-    if !have(repo) {
-        eprintln!("Fetching !{} from {remote}…", mr.iid);
-        let mr_ref = format!("refs/merge-requests/{}/head", mr.iid);
-        let target = format!("refs/heads/{}", mr.target_branch);
-        repo.fetch_objects(remote, &[&mr_ref, &target]).wrap_err("fetching the merge request")?;
-        // The base may have left the target branch (force push); ask for it by id.
-        if !repo.has_commit(&mr.base_sha) {
-            repo.fetch_objects(remote, &[&mr.base_sha]).wrap_err("fetching the merge request's base")?;
+    let first = match target {
+        Some(target) => {
+            let repo = session::open_repo(&cli.repo)?;
+            let report = session::analyze(&repo, &target, opts)?;
+            let review = match &store {
+                Some(s) => session::remember(s, &repo, &target, &report)
+                    .inspect_err(|e| eprintln!("warning: this review is not saved: {e:#}"))
+                    .ok(),
+                None => None,
+            };
+            Some(server::Current::new(repo, &report, review)?)
         }
-    }
-    if !have(repo) {
-        bail!("{remote} did not have the commits of !{} ({} and {})", mr.iid, &mr.base_sha[..12], &mr.head_sha[..12]);
-    }
-    Ok(mr)
+        None => None,
+    };
+    server::serve(server::Startup { store, opts, first }, cli.port, !cli.no_open)
 }
 
 fn print_summary(r: &Report) {

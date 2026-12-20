@@ -186,7 +186,7 @@ pub struct Anchor {
 
 **History and dashboard.** Every review sen opens is remembered in the same SQLite file: what it was (MR or range, repo), when it was last opened, and the version reviewed.
 
-- `sen` with no arguments opens the dashboard on the same local page, newest first. Per review: title, repo, last opened, "12 of 31 read", open notes, and whether the MR has new commits since the last look.
+- `sen` with no arguments opens the dashboard on the same local page, newest first. (Implemented, without open notes yet. One server holds the dashboard and the review on screen; "Open" runs the analysis in that process and switches to it, so no second server is left running.) Per review: title, repo, last opened, "12 of 31 read", open notes, and whether the MR has new commits since the last look.
 - "New since you looked" comes from GitLab on request (one API call per MR, read-only), never in the background. For a range it is whether the branch moved.
 - One click reopens a review at the latest version, with read marks and notes carried over by re-anchoring. What is new since the last look is listed first.
 - Done reviews can be archived; nothing is deleted without asking. The file is private and local, like the notes.

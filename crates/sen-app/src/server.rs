@@ -6,18 +6,18 @@
 //! - every API call must carry the per-run token, which the page gets from the URL fragment;
 //! - all assets are embedded, nothing is loaded from elsewhere (enforced by the CSP);
 //! - the API reads only the two commits under review, plus which commit your checkout is at
-//!   and which of its files have uncommitted changes;
+//!   and which of its files have uncommitted changes, and sen's own store of reviews;
 //! - the one thing it starts is your editor on your checkout, without credentials in its
 //!   environment. It never writes to the checkout.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Query, Request, State};
+use axum::extract::{Path as UrlPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -29,6 +29,7 @@ use sen_repo::{Oid, Repo};
 use serde::Deserialize;
 
 use crate::analysis::Report;
+use crate::session::{self, Options};
 
 #[derive(RustEmbed)]
 #[folder = "web/dist"]
@@ -42,23 +43,81 @@ const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsa
 const SEARCH_LIMIT: usize = 500;
 
 struct App {
+    token: String,
+    hosts: [String; 2],
+    store: Option<Mutex<sen_store::Store>>,
+    opts: Options,
+    /// The review on screen; the dashboard can switch it.
+    current: RwLock<Option<Arc<Current>>>,
+}
+
+/// One opened review.
+pub struct Current {
     repo: Repo,
     base: Oid,
     head: Oid,
     report: String,
     change_ids: HashSet<String>,
-    saved: Option<SavedLock>,
-    token: String,
-    hosts: [String; 2],
+    /// Its id in the store, if it is saved there.
+    review: Option<i64>,
 }
 
-/// Where read marks are kept for this review. Without it (no store) marks last one run.
-pub struct Saved {
-    pub store: sen_store::Store,
-    pub review: i64,
+impl Current {
+    pub fn new(repo: Repo, report: &Report, review: Option<i64>) -> Result<Current> {
+        Ok(Current {
+            repo,
+            base: report.base.clone(),
+            head: report.head.clone(),
+            report: serde_json::to_string(report)?,
+            change_ids: report.change_ids.iter().cloned().collect(),
+            review,
+        })
+    }
+
+    fn commit(&self, rev: Rev) -> &Oid {
+        match rev {
+            Rev::Base => &self.base,
+            Rev::Head => &self.head,
+        }
+    }
 }
 
-pub fn serve(repo: Repo, report: Report, saved: Option<Saved>, port: u16, open: bool) -> Result<()> {
+pub struct Startup {
+    pub store: Option<sen_store::Store>,
+    pub opts: Options,
+    /// The review given on the command line; none opens the dashboard.
+    pub first: Option<Current>,
+}
+
+impl App {
+    fn current(&self) -> Option<Arc<Current>> {
+        self.current.read().ok()?.clone()
+    }
+
+    fn store(&self) -> Result<std::sync::MutexGuard<'_, sen_store::Store>> {
+        self.store
+            .as_ref()
+            .ok_or_else(|| eyre::eyre!("sen's store is not available this run"))?
+            .lock()
+            .map_err(|_| eyre::eyre!("store lock poisoned"))
+    }
+}
+
+fn no_review() -> Response {
+    (StatusCode::NOT_FOUND, "no review is open").into_response()
+}
+
+/// Runs the handler's body with the current review, or answers 404 if none is open.
+macro_rules! with_current {
+    ($app:expr) => {
+        match $app.current() {
+            Some(c) => c,
+            None => return no_review(),
+        }
+    };
+}
+
+pub fn serve(start: Startup, port: u16, open: bool) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     rt.block_on(async move {
         let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
@@ -67,14 +126,11 @@ pub fn serve(repo: Repo, report: Report, saved: Option<Saved>, port: u16, open: 
         let port = listener.local_addr()?.port();
         let token = random_token()?;
         let app = Arc::new(App {
-            repo,
-            base: report.base.clone(),
-            head: report.head.clone(),
-            report: serde_json::to_string(&report)?,
-            change_ids: report.change_ids.iter().cloned().collect(),
-            saved: saved.map(Mutex::new).map(SavedLock),
             token: token.clone(),
             hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
+            store: start.store.map(Mutex::new),
+            opts: start.opts,
+            current: RwLock::new(start.first.map(Arc::new)),
         });
 
         let api = Router::new()
@@ -86,6 +142,10 @@ pub fn serve(repo: Repo, report: Report, saved: Option<Saved>, port: u16, open: 
             .route("/checkout", get(api_checkout))
             .route("/open", post(api_open))
             .route("/marks", get(get_marks).post(post_mark))
+            .route("/reviews", get(get_reviews))
+            .route("/reviews/{id}/open", post(open_review))
+            .route("/reviews/{id}/archive", post(archive_review))
+            .route("/reviews/{id}/fresh", get(review_fresh))
             .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
         let router = Router::new()
             .nest("/api", api)
@@ -164,7 +224,8 @@ async fn asset(uri: Uri) -> Response {
 }
 
 async fn api_report(State(app): State<Arc<App>>) -> Response {
-    ([(header::CONTENT_TYPE, "application/json")], app.report.clone()).into_response()
+    let cur = with_current!(app);
+    ([(header::CONTENT_TYPE, "application/json")], cur.report.clone()).into_response()
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -172,15 +233,6 @@ async fn api_report(State(app): State<Arc<App>>) -> Response {
 enum Rev {
     Base,
     Head,
-}
-
-impl App {
-    fn commit(&self, rev: Rev) -> &Oid {
-        match rev {
-            Rev::Base => &self.base,
-            Rev::Head => &self.head,
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -193,7 +245,8 @@ async fn api_file(State(app): State<Arc<App>>, Query(q): Query<FileQuery>) -> Re
     if !is_repo_relative(&q.path) {
         return (StatusCode::BAD_REQUEST, "path must be relative to the repository").into_response();
     }
-    let result = blocking(move || app.repo.file_at(app.commit(q.rev), &q.path)).await;
+    let cur = with_current!(app);
+    let result = blocking(move || cur.repo.file_at(cur.commit(q.rev), &q.path)).await;
     match result {
         Ok(Some(bytes)) => match String::from_utf8(bytes) {
             Ok(text) if !text.contains('\0') => {
@@ -212,7 +265,8 @@ struct RevQuery {
 }
 
 async fn api_files(State(app): State<Arc<App>>, Query(q): Query<RevQuery>) -> Response {
-    match blocking(move || app.repo.files_at(app.commit(q.rev))).await {
+    let cur = with_current!(app);
+    match blocking(move || cur.repo.files_at(cur.commit(q.rev))).await {
         Ok(paths) => {
             let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
             axum::Json(paths).into_response()
@@ -244,7 +298,8 @@ async fn api_search(State(app): State<Arc<App>>, Query(q): Query<SearchQuery>) -
     if q.q.is_empty() || q.q.len() > 200 {
         return (StatusCode::BAD_REQUEST, "search text must be 1 to 200 bytes").into_response();
     }
-    match blocking(move || app.repo.grep_at(app.commit(q.rev), &q.q, SEARCH_LIMIT)).await {
+    let cur = with_current!(app);
+    match blocking(move || cur.repo.grep_at(cur.commit(q.rev), &q.q, SEARCH_LIMIT)).await {
         Ok(g) => axum::Json(SearchResult {
             truncated: g.truncated,
             hits: g
@@ -269,10 +324,11 @@ struct Checkout {
 }
 
 async fn api_checkout(State(app): State<Arc<App>>) -> Response {
+    let cur = with_current!(app);
     let result = blocking(move || {
-        let head = app.repo.checkout_head()?;
-        let uncommitted = app.repo.uncommitted()?.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        Ok(Checkout { at_review_head: head.as_deref() == Some(app.head.as_str()), head, uncommitted })
+        let head = cur.repo.checkout_head()?;
+        let uncommitted = cur.repo.uncommitted()?.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        Ok(Checkout { at_review_head: head.as_deref() == Some(cur.head.as_str()), head, uncommitted })
     })
     .await;
     match result {
@@ -298,7 +354,8 @@ async fn api_open(State(app): State<Arc<App>>, axum::Json(req): axum::Json<OpenR
     if !is_repo_relative(&req.path) || req.line == 0 {
         return (StatusCode::BAD_REQUEST, "path must be relative to the repository").into_response();
     }
-    let root = app.repo.root().to_path_buf();
+    let cur = with_current!(app);
+    let root = cur.repo.root().to_path_buf();
     // Following symlinks, the file must still be a file inside the checkout.
     let inside = match (root.join(&req.path).canonicalize(), root.canonicalize()) {
         (Ok(file), Ok(root)) if file.starts_with(&root) && file.is_file() => Some(file),
@@ -330,8 +387,6 @@ async fn api_open(State(app): State<Arc<App>>, axum::Json(req): axum::Json<OpenR
     }
 }
 
-struct SavedLock(Mutex<Saved>);
-
 #[derive(Serialize)]
 struct Marks {
     /// Whether marks are kept across runs.
@@ -341,10 +396,10 @@ struct Marks {
 }
 
 async fn get_marks(State(app): State<Arc<App>>) -> Response {
+    let cur = with_current!(app);
     let result = blocking(move || {
-        let Some(saved) = &app.saved else { return Ok(Marks { saved: false, read: Vec::new() }) };
-        let s = saved.0.lock().map_err(|_| eyre::eyre!("store lock poisoned"))?;
-        let read = s.store.marks(s.review)?.into_iter().filter(|id| app.change_ids.contains(id)).collect();
+        let Some(review) = cur.review else { return Ok(Marks { saved: false, read: Vec::new() }) };
+        let read = app.store()?.marks(review)?.into_iter().filter(|id| cur.change_ids.contains(id)).collect();
         Ok(Marks { saved: true, read })
     })
     .await;
@@ -361,20 +416,137 @@ struct MarkRequest {
 }
 
 async fn post_mark(State(app): State<Arc<App>>, axum::Json(req): axum::Json<MarkRequest>) -> Response {
-    if !app.change_ids.contains(&req.id) {
+    let cur = with_current!(app);
+    if !cur.change_ids.contains(&req.id) {
         return (StatusCode::BAD_REQUEST, "no such change in this review").into_response();
     }
     let result = blocking(move || {
-        let Some(saved) = &app.saved else { return Ok(()) };
-        let s = saved.0.lock().map_err(|_| eyre::eyre!("store lock poisoned"))?;
-        s.store.set_mark(s.review, &req.id, req.read)?;
-        let read = s.store.marks(s.review)?.iter().filter(|id| app.change_ids.contains(*id)).count();
-        s.store.set_progress(s.review, read)
+        let Some(review) = cur.review else { return Ok(()) };
+        let store = app.store()?;
+        store.set_mark(review, &req.id, req.read)?;
+        let read = store.marks(review)?.iter().filter(|id| cur.change_ids.contains(*id)).count();
+        store.set_progress(review, read)
     })
     .await;
     match result {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => internal(e),
+    }
+}
+
+#[derive(Serialize)]
+struct ReviewList {
+    /// Whether reviews are kept at all this run.
+    saved: bool,
+    /// The review open now.
+    current: Option<i64>,
+    reviews: Vec<ReviewItem>,
+}
+
+#[derive(Serialize)]
+struct ReviewItem {
+    id: i64,
+    kind: String,
+    title: String,
+    repo: String,
+    url: Option<String>,
+    head: String,
+    total: usize,
+    read: usize,
+    first_opened: i64,
+    last_opened: i64,
+    archived: bool,
+}
+
+async fn get_reviews(State(app): State<Arc<App>>) -> Response {
+    let current = app.current().and_then(|c| c.review);
+    let result = blocking(move || {
+        if app.store.is_none() {
+            return Ok(ReviewList { saved: false, current, reviews: Vec::new() });
+        }
+        let reviews = app
+            .store()?
+            .reviews()?
+            .into_iter()
+            .map(|r| ReviewItem {
+                id: r.id,
+                kind: r.kind,
+                title: r.title,
+                repo: r.repo,
+                url: r.url,
+                head: r.head,
+                total: r.total,
+                read: r.read,
+                first_opened: r.first_opened,
+                last_opened: r.last_opened,
+                archived: r.archived,
+            })
+            .collect();
+        Ok(ReviewList { saved: true, current, reviews })
+    })
+    .await;
+    match result {
+        Ok(l) => axum::Json(l).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Opens a stored review again, at its latest version, and makes it the current one.
+async fn open_review(State(app): State<Arc<App>>, UrlPath(id): UrlPath<i64>) -> Response {
+    let result = blocking(move || {
+        let row = app.store()?.review(id)?.ok_or_else(|| eyre::eyre!("no review {id}"))?;
+        let (repo_path, target) = session::target_of(&row)?;
+        let repo = session::open_repo(&repo_path)?;
+        // The analysis can take a while; the store is not locked meanwhile.
+        let report = session::analyze(&repo, &target, app.opts)?;
+        let review = session::remember(&*app.store()?, &repo, &target, &report)?;
+        let cur = Current::new(repo, &report, Some(review))?;
+        *app.current.write().map_err(|_| eyre::eyre!("lock poisoned"))? = Some(Arc::new(cur));
+        Ok(())
+    })
+    .await;
+    match result {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => (StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ArchiveRequest {
+    archived: bool,
+}
+
+async fn archive_review(
+    State(app): State<Arc<App>>,
+    UrlPath(id): UrlPath<i64>,
+    axum::Json(req): axum::Json<ArchiveRequest>,
+) -> Response {
+    match blocking(move || app.store()?.set_archived(id, req.archived)).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Serialize)]
+struct Fresh {
+    /// The head commit the review would have if opened now.
+    head: String,
+    /// Whether that differs from the version last opened.
+    changed: bool,
+}
+
+/// Whether a stored review has new commits. Asks GitLab (read-only) for an MR, the local
+/// repository for a range. Only on request, never in the background.
+async fn review_fresh(State(app): State<Arc<App>>, UrlPath(id): UrlPath<i64>) -> Response {
+    let result = blocking(move || {
+        let row = app.store()?.review(id)?.ok_or_else(|| eyre::eyre!("no review {id}"))?;
+        let head = session::head_now(&row)?;
+        Ok(Fresh { changed: head != row.head, head })
+    })
+    .await;
+    match result {
+        Ok(f) => axum::Json(f).into_response(),
+        Err(e) => (StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}")).into_response(),
     }
 }
 

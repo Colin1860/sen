@@ -1,6 +1,8 @@
 <script lang="ts">
   import {
     checkout as loadCheckout,
+    clearCache,
+    openReview,
     marks as loadMarks,
     setMark,
     openInEditor,
@@ -19,10 +21,13 @@
   import Lantern from './Lantern.svelte';
   import ThemePicker from './ThemePicker.svelte';
   import Browser from './Browser.svelte';
+  import Home from './Home.svelte';
   import * as nav from './nav';
 
   let report = $state<Report | null>(null);
   let error = $state<string | null>(null);
+  // Set once the first load finished: with no review open, the dashboard shows.
+  let loaded = $state(false);
 
   // Where we are lives in the URL fragment next to the token (see nav.ts).
   const start = nav.read();
@@ -63,15 +68,45 @@
       theme = resolve(choice);
     })
     .catch(() => {});
-  loadReport()
-    .then(async (r) => {
-      const m = await loadMarks().catch(() => ({ saved: false, read: [] as string[] }));
-      const ids = new Set(m.read);
-      read = new Set(r.change_ids.flatMap((id, i) => (ids.has(id) ? [i] : [])));
-      saved = m.saved;
+  /** Loads the review open on the server, with its read marks. */
+  async function load() {
+    try {
+      const r = await loadReport();
+      if (r) {
+        const m = await loadMarks().catch(() => ({ saved: false, read: [] as string[] }));
+        const ids = new Set(m.read);
+        read = new Set(r.change_ids.flatMap((id, i) => (ids.has(id) ? [i] : [])));
+        saved = m.saved;
+      } else {
+        read = new Set();
+        if (view.kind !== 'home') navigate({ kind: 'home' }, false);
+      }
       report = r;
-    })
-    .catch((e) => (error = String(e)));
+      error = null;
+    } catch (e) {
+      error = String(e);
+    }
+    loaded = true;
+  }
+  load();
+
+  /** From the dashboard: open a past review at its latest version. */
+  async function switchTo(id: number): Promise<string | null> {
+    const err = await openReview(id);
+    if (err) return err;
+    clearCache();
+    finished = false;
+    wholeFile = false;
+    await load();
+    refreshCheckout();
+    navigate({ kind: 'review', change: firstUnread() }, true);
+    return null;
+  }
+
+  /** The first change not read yet, in sidebar order; else the first. */
+  function firstUnread(): number {
+    return (ordered.find(([, i]) => !read.has(i)) ?? ordered[0])?.[1] ?? 0;
+  }
 
   // Your own checkout, for "Open in VS Code". Checked again when you come back to the tab,
   // since you may have switched branches meanwhile.
@@ -177,8 +212,10 @@
 <header class="sky">
   {#if !quiet}<div class="art" aria-hidden="true">{@html theme.art.header}</div>{/if}
   <div class="title">
-    <h1>{report?.title ?? 'Chihiro'}</h1>
-    {#if report?.mr}
+    <h1>{view.kind === 'home' || !report ? 'Chihiro' : report.title}</h1>
+    {#if view.kind === 'home' || !report}
+      <p>Your reviews</p>
+    {:else if report.mr}
       <p>
         by {report.mr.author} · <code>{report.mr.source_branch}</code> into <code>{report.mr.target_branch}</code> ·
         <a href={report.mr.web_url} target="_blank" rel="noreferrer noopener">GitLab</a>
@@ -187,7 +224,7 @@
       <p>{report.base.slice(0, 10)} to {report.head.slice(0, 10)}</p>
     {/if}
   </div>
-  {#if report && total > 0}
+  {#if report && total > 0 && view.kind !== 'home'}
     {#if total <= MAX_LANTERNS}
       <nav class="lanterns" aria-label="Changes">
         {#each ordered as [c, i] (i)}
@@ -214,6 +251,13 @@
   {#if report && view.kind === 'review'}
     <button class="pill" onclick={() => browse('head')}>Browse files</button>
   {/if}
+  {#if view.kind === 'home'}
+    {#if report}
+      <button class="pill" onclick={() => navigate({ kind: 'review', change: selected }, true)}>Back to review</button>
+    {/if}
+  {:else}
+    <button class="pill" onclick={() => navigate({ kind: 'home' }, true)}>All reviews</button>
+  {/if}
   <ThemePicker {choice} onchoose={chooseTheme} />
   <button class="pill" aria-pressed={quiet} onclick={toggleQuiet}>Quiet mode</button>
 </header>
@@ -227,8 +271,10 @@
 
 {#if error}
   <p class="message">Could not load the review: {error}</p>
-{:else if !report}
+{:else if !loaded}
   <p class="message">Loading…</p>
+{:else if view.kind === 'home' || !report}
+  <Home onopen={switchTo} />
 {:else if view.kind === 'browse'}
   <Browser
     {report}
