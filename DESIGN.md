@@ -128,6 +128,24 @@ pub enum Precision { ByName, Resolved }
 
 Useful on a changed function: its callers, marked as "also changed in this MR" or "not changed". An unchanged caller of a function whose signature or behaviour changed is often the thing to check.
 
+**Impact: what a change can reach.** sem-core 0.30.1 already has the parts. Read in its source; not yet run on our fixtures.
+
+- `EntityGraph` (`parser/graph.rs`): edges between entities, typed `calls`, `typeref`, `imports`, `refs` (a function used as a value) and `dispatch` (a trait method to each impl). `get_dependents` gives direct callers and users, `get_dependencies` what an item uses. `impact_analysis_bounded(id, depth)` gives transitive dependents with their distance, and `test_impact` the tests that reach an item.
+- Its call graph (`parser/calls`, Rust, Python and Go) is **exact or unknown**. A call binds to the definitions it can reach, is external, or is unknown with a reason. It never guesses by name, unlike stage 1 above, so it sits between "by name" and rust-analyzer.
+- It reads files from a directory, not from git objects. Use it on an export of the commit (`git archive` into the cache, one per commit), never on the user's checkout. Building the graph parses only, so no MR code runs.
+
+What sen shows with it, per change that needs reading:
+
+- **Callers and users,** direct first, then further levels on request. Each is marked "changed in this MR" or "not changed", and a list is ordered with the unchanged ones first. Unknown calls are counted and shown as "n calls could not be resolved". A short list must not look complete when it is not.
+- **Reach:** how many items depend on this one, transitively, and which public items and tests are among them. "Changes `parse_header`: reached by 3 public functions and 12 tests, 2 of which changed".
+- **Before and after:** build the graph for both versions. New and lost edges tell what really changed: "now calls `lock()`", "no longer called from `retry`". For a moved or renamed item, the edges should be the same; a difference is worth a caveat.
+- **Reading order:** the graph gives the order "types and signatures, logic, callers, tests" in the "Later" list for free.
+
+**Hotspots: two different things.**
+
+- sem-core's `hotspot.rs` means *churn*: how often an item changed in git history and by how many people. Cheap, and it fits as a fact: "changed in 14 of the last 200 commits, by 5 people".
+- A *hot path* at runtime (what runs most, or most expensively) is not in sem-core. Statically, the closest thing is reach from entry points the user names (for example the real-time functions of milestone 6). Real numbers need a profile, which belongs with the runtime passes in "Later".
+
 **Open in VS Code** is the way out for deeper digging. Every code view has the button; it opens the current file and line.
 
 - It opens **the user's own checkout**: `code <repo> --goto <file>:<line>`. A separate copy would lack the user's build, settings and branch, which makes it much less useful. Make the editor configurable later.
@@ -512,7 +530,7 @@ If the sandbox cannot be started from outside, either run `sen` inside it and fo
 1. **Done.** `sen --range A..B --json` on a local repo: list changed files, mark all lines `Unexplained`. `A...B` compares the merge base with B. Binary files and submodules are listed as skipped.
 2. **Done.** Accounting, `Backend` trait, `sem-core` adapter with pooled entities, and the Rust check. Report moved, cosmetic, renamed and unexplained lines. Also `--group item|hunk` and `--backend sem|none`.
 3. **Done.** Minimal web UI: grouped changes, each as a whole item before/after, plus browsing and searching any file at both versions. Add `sen <MR url>` and the "Open in VS Code" button. All three themes, the picker and quiet mode are in.
-4. Notes and reviewed marks, with re-anchoring, and go to definition / callers by name. **This is the version to use on real MRs.**
+4. Notes and reviewed marks, with re-anchoring, and go to definition / callers by name. Callers and reach come from sem-core's `EntityGraph` where it resolves them (see "Impact"), by name otherwise. **This is the version to use on real MRs.**
 5. Effects engine, for one crate on the host target, with before/after. Locks step 1 first, then system calls, panics and allocations on the same call graph.
 6. Locks steps 2 and 3: work done under a lock, then lock order. Add the list of real-time functions, and the target that ships.
 7. Assembly panel. Reuses the build and caching from milestone 5.
