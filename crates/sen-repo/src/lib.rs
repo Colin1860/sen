@@ -1,1 +1,234 @@
-//! Reads files and diffs at base and head from local git.
+//! Reads diffs and file contents at given commits from a local git repository, using the
+//! `git` command. Read-only: never checks out, never touches the working tree or index.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use eyre::{OptionExt as _, Result, WrapErr as _, bail, ensure};
+
+/// A full object id, as git prints it.
+pub type Oid = String;
+
+pub struct Repo {
+    root: PathBuf,
+}
+
+/// One entry of `git diff --raw` between two commits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawChange {
+    pub status: Status,
+    pub old: Option<Entry>,
+    pub new: Option<Entry>,
+}
+
+/// A file on one side of a diff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub mode: u32,
+    pub oid: Oid,
+}
+
+impl Entry {
+    /// A gitlink (submodule commit), which has no blob to read.
+    pub fn is_submodule(&self) -> bool {
+        self.mode == 0o160000
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Added,
+    Deleted,
+    Modified,
+    /// With git's similarity score, 0-100.
+    Renamed(u8),
+    TypeChanged,
+}
+
+impl Repo {
+    /// Opens the repository containing `dir`.
+    pub fn open(dir: &Path) -> Result<Self> {
+        let out = git_in(dir, &["rev-parse", "--show-toplevel"])?;
+        Ok(Repo { root: PathBuf::from(String::from_utf8(out)?.trim_end()) })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Resolves a revision to a full commit id.
+    pub fn resolve(&self, rev: &str) -> Result<Oid> {
+        ensure!(!rev.starts_with('-'), "revision may not start with '-': {rev}");
+        let spec = format!("{rev}^{{commit}}");
+        let out = self
+            .git(&["rev-parse", "--verify", "--end-of-options", &spec])
+            .wrap_err_with(|| format!("unknown revision {rev}"))?;
+        Ok(String::from_utf8(out)?.trim_end().to_owned())
+    }
+
+    pub fn merge_base(&self, a: &Oid, b: &Oid) -> Result<Oid> {
+        let out = self.git(&["merge-base", "--end-of-options", a, b])?;
+        Ok(String::from_utf8(out)?.trim_end().to_owned())
+    }
+
+    /// Files that differ between two commits, with rename detection.
+    pub fn changed_files(&self, base: &Oid, head: &Oid) -> Result<Vec<RawChange>> {
+        let out = self.git(&[
+            "diff", "--raw", "-z", "--no-abbrev", "-M", "--no-ext-diff", "--no-textconv",
+            "--end-of-options", base, head,
+        ])?;
+        parse_raw(&out)
+    }
+
+    /// Reads many blobs with one `git cat-file --batch`. Results are in the order of `oids`.
+    pub fn blobs(&self, oids: &[Oid]) -> Result<Vec<Vec<u8>>> {
+        if oids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut child = self
+            .command(&["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .wrap_err("running git cat-file")?;
+        let mut stdin = child.stdin.take().expect("piped");
+        let input: String = oids.iter().map(|o| format!("{o}\n")).collect();
+        // Write from a thread: git starts answering before it has read everything.
+        let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+        let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
+        let mut blobs = Vec::with_capacity(oids.len());
+        for oid in oids {
+            let mut header = String::new();
+            stdout.read_line(&mut header)?;
+            let parts: Vec<&str> = header.trim_end().split(' ').collect();
+            match parts.as_slice() {
+                [got, "blob", size] if got == oid => {
+                    let size: usize = size.parse()?;
+                    let mut buf = vec![0; size + 1]; // content and a trailing newline
+                    stdout.read_exact(&mut buf)?;
+                    buf.pop();
+                    blobs.push(buf);
+                }
+                _ => bail!("git cat-file: unexpected answer for {oid}: {}", header.trim_end()),
+            }
+        }
+        writer.join().expect("writer thread")?;
+        let status = child.wait()?;
+        ensure!(status.success(), "git cat-file failed: {status}");
+        Ok(blobs)
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        command_in(&self.root, args)
+    }
+
+    fn git(&self, args: &[&str]) -> Result<Vec<u8>> {
+        git_in(&self.root, args)
+    }
+}
+
+/// A git command with settings that keep it read-only and its output stable.
+fn command_in(dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(dir)
+        .args(["-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "--no-pager"])
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_EXTERNAL_DIFF");
+    cmd
+}
+
+fn git_in(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = command_in(dir, args).output().wrap_err("running git")?;
+    if !out.status.success() {
+        bail!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(out.stdout)
+}
+
+/// Parses `git diff --raw -z --no-abbrev`:
+/// `:<old mode> <new mode> <old oid> <new oid> <status>\0<path>\0[<new path>\0]`.
+fn parse_raw(out: &[u8]) -> Result<Vec<RawChange>> {
+    let mut fields = out.split(|&b| b == 0).filter(|f| !f.is_empty());
+    let mut changes = Vec::new();
+    while let Some(meta) = fields.next() {
+        let meta = std::str::from_utf8(meta)?;
+        let meta = meta.strip_prefix(':').ok_or_eyre("raw diff: missing ':'")?;
+        let [old_mode, new_mode, old_oid, new_oid, status] = meta.split(' ').collect::<Vec<_>>()[..]
+        else {
+            bail!("raw diff: bad line {meta}");
+        };
+        let mut path = || -> Result<PathBuf> {
+            let f = fields.next().ok_or_eyre("raw diff: missing path")?;
+            Ok(path_from_bytes(f))
+        };
+        let first = path()?;
+        let old_mode = u32::from_str_radix(old_mode, 8)?;
+        let new_mode = u32::from_str_radix(new_mode, 8)?;
+        let entry = |path: PathBuf, mode, oid: &str| Entry { path, mode, oid: oid.to_owned() };
+        let change = match status.as_bytes().first() {
+            Some(b'A') => RawChange {
+                status: Status::Added,
+                old: None,
+                new: Some(entry(first, new_mode, new_oid)),
+            },
+            Some(b'D') => RawChange {
+                status: Status::Deleted,
+                old: Some(entry(first, old_mode, old_oid)),
+                new: None,
+            },
+            Some(b'M' | b'T') => RawChange {
+                status: if status.starts_with('M') { Status::Modified } else { Status::TypeChanged },
+                old: Some(entry(first.clone(), old_mode, old_oid)),
+                new: Some(entry(first, new_mode, new_oid)),
+            },
+            Some(b'R') => {
+                let second = path()?;
+                RawChange {
+                    status: Status::Renamed(status[1..].parse().unwrap_or(0)),
+                    old: Some(entry(first, old_mode, old_oid)),
+                    new: Some(entry(second, new_mode, new_oid)),
+                }
+            }
+            _ => bail!("raw diff: unsupported status {status}"),
+        };
+        changes.push(change);
+    }
+    Ok(changes)
+}
+
+#[cfg(unix)]
+fn path_from_bytes(b: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(std::ffi::OsStr::from_bytes(b))
+}
+
+#[cfg(not(unix))]
+fn path_from_bytes(b: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(b).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_modify_rename_add() {
+        let z = "0".repeat(40);
+        let a = "a".repeat(40);
+        let raw = format!(
+            ":100644 100644 {z} {a} M\0src/lib.rs\0:100644 100644 {a} {a} R097\0old.rs\0new dir/new.rs\0:000000 100644 {z} {a} A\0x\0"
+        );
+        let c = parse_raw(raw.as_bytes()).unwrap();
+        assert_eq!(c.len(), 3);
+        assert_eq!(c[0].status, Status::Modified);
+        assert_eq!(c[1].status, Status::Renamed(97));
+        assert_eq!(c[1].new.as_ref().unwrap().path, PathBuf::from("new dir/new.rs"));
+        assert_eq!(c[2].old, None);
+    }
+}

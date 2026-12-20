@@ -6,3 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
+
+[dependencies]
+eyre.workspace = true
+imara-diff = "0.2.0"
+serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+proptest = "1.12.0"

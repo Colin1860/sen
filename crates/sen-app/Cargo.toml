@@ -12,4 +12,9 @@ name = "sen"
 path = "src/main.rs"
 
 [dependencies]
-anyhow.workspace = true
+eyre.workspace = true
+clap = { version = "4.6.10", features = ["derive"] }
+sen-core.workspace = true
+sen-repo.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
