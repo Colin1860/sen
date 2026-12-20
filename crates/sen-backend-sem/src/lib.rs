@@ -1,1 +1,128 @@
 //! Backend adapter for sem-core. No sem_core type may leave this crate.
+//!
+//! Entities of all files are pooled before matching, so a function moved between two
+//! existing files is found as a move. `compute_semantic_diff` matches per file and would
+//! report it as deleted plus added.
+
+use sem_core::model::change::{ChangeType, SemanticChange};
+use sem_core::model::identity::match_entities;
+use sem_core::parser::plugins::create_default_registry;
+use sem_core::parser::registry::ParserRegistry;
+use sen_core::{Backend, Claim, FilePair, Relation, Span};
+
+pub struct SemCore {
+    registry: ParserRegistry,
+}
+
+impl SemCore {
+    pub fn new() -> Self {
+        SemCore { registry: create_default_registry() }
+    }
+}
+
+impl Default for SemCore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Backend for SemCore {
+    fn name(&self) -> &str {
+        "sem-core 0.30.1"
+    }
+
+    fn analyze(&self, files: &[FilePair]) -> eyre::Result<Vec<Claim>> {
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        // The fallback plugin cuts unknown files into fixed 20-line chunks. Those are not
+        // items, so they are left out; their lines are grouped per hunk by the core.
+        let is_item = |e: &sem_core::model::entity::SemanticEntity| e.entity_type != "chunk";
+        for f in files {
+            if let (Some(p), Some(t)) = (&f.old_path, &f.before) {
+                before.extend(self.registry.extract_entities(&p.to_string_lossy(), t).into_iter().filter(is_item));
+            }
+            if let (Some(p), Some(t)) = (&f.new_path, &f.after) {
+                after.extend(self.registry.extract_entities(&p.to_string_lossy(), t).into_iter().filter(is_item));
+            }
+        }
+        let result = match_entities(&before, &after, "", None, None, None);
+        Ok(result.changes.iter().map(|c| claim(c, files)).collect())
+    }
+}
+
+fn claim(c: &SemanticChange, files: &[FilePair]) -> Claim {
+    let span = |path: &str, start: usize, end: usize, before: bool| {
+        let lines = with_attributes(files, path, start, before)..=end;
+        vec![Span { path: path.into(), lines }]
+    };
+    let old_path = c.old_file_path.as_deref().unwrap_or(&c.file_path);
+    let old = || match (c.old_start_line, c.old_end_line) {
+        (Some(s), Some(e)) => span(old_path, s, e, true),
+        _ => Vec::new(),
+    };
+    let new = || span(&c.file_path, c.start_line, c.end_line, false);
+    let (before, after, relation) = match c.change_type {
+        ChangeType::Added => (Vec::new(), new(), Relation::Added),
+        ChangeType::Deleted => (span(&c.file_path, c.start_line, c.end_line, true), Vec::new(), Relation::Deleted),
+        ChangeType::Modified => (old(), new(), Relation::Edited),
+        ChangeType::Moved => (old(), new(), Relation::Moved),
+        ChangeType::Renamed => (old(), new(), Relation::Renamed),
+        ChangeType::Reordered => (old(), new(), Relation::Reordered),
+    };
+    Claim { before, after, relation, label: c.entity_name.clone() }
+}
+
+/// For Rust, the first line of an item including the attributes and comments directly above
+/// it, so that `#[cfg(..)]` and doc comments belong to the item. Other files: `start`.
+fn with_attributes(files: &[FilePair], path: &str, start: usize, before: bool) -> usize {
+    if !path.ends_with(".rs") || start <= 1 {
+        return start;
+    }
+    let text = files.iter().find_map(|f| {
+        let (p, t) = if before { (&f.old_path, &f.before) } else { (&f.new_path, &f.after) };
+        (p.as_deref()? == std::path::Path::new(path)).then_some(t.as_deref()?)
+    });
+    let Some(text) = text else { return start };
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut first = start;
+    // Grow upwards over non-blank lines while everything above the item is attributes or comments.
+    let mut k = start - 1;
+    while k >= 1 && !lines.get(k - 1).is_none_or(|l| l.trim().is_empty()) {
+        if only_attributes(&lines[k - 1..start - 1].concat()) {
+            first = k;
+        }
+        k -= 1;
+    }
+    first
+}
+
+/// Whether `src` is nothing but outer attributes (doc comments included) and comments.
+fn only_attributes(src: &str) -> bool {
+    use std::str::FromStr;
+    let Ok(ts) = proc_macro2::TokenStream::from_str(src) else { return false };
+    let trees: Vec<_> = ts.into_iter().collect();
+    trees.chunks(2).all(|pair| {
+        matches!(pair, [proc_macro2::TokenTree::Punct(p), proc_macro2::TokenTree::Group(g)]
+            if p.as_char() == '#' && g.delimiter() == proc_macro2::Delimiter::Bracket)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attributes_and_docs_belong_to_the_item() {
+        assert!(only_attributes("#[cfg(unix)]\n"));
+        assert!(only_attributes("/// docs\n#[inline]\n// note\n"));
+        assert!(only_attributes("#[cfg(any(\n    a,\n    b,\n))]\n"));
+        assert!(!only_attributes("let x = 1;\n"));
+        assert!(!only_attributes("}\n"));
+    }
+
+    #[test]
+    fn span_grows_over_multi_line_attribute() {
+        let after = "use a;\n\n/// d\n#[cfg(any(\n    unix,\n))]\nfn f() {}\n";
+        let f = FilePair { old_path: None, new_path: Some("a.rs".into()), before: None, after: Some(after.into()) };
+        assert_eq!(with_attributes(&[f], "a.rs", 7, false), 3);
+    }
+}

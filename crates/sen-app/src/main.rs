@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
+use clap::{Parser, ValueEnum};
 use eyre::{Result, bail};
-use clap::Parser;
-use sen_core::{Change, FilePair, Kind};
+use sen_core::account::Grouping;
+use sen_core::{Backend, Change, FilePair};
 use sen_repo::{RawChange, Repo, Status};
 use serde::Serialize;
 
@@ -20,12 +21,31 @@ struct Cli {
     /// The repository. Defaults to the current directory.
     #[arg(long, default_value = ".")]
     repo: PathBuf,
+    /// One change per item (function, type, ...), or split further per diff hunk.
+    #[arg(long, value_enum, default_value_t = Group::Item)]
+    group: Group,
+    /// Which analysis backend proposes moves and renames. `none` marks every line unexplained.
+    #[arg(long, value_enum, default_value_t = BackendChoice::Sem)]
+    backend: BackendChoice,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Group {
+    Item,
+    Hunk,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum BackendChoice {
+    Sem,
+    None,
 }
 
 #[derive(Serialize)]
 struct Report {
     base: String,
     head: String,
+    backend: Option<String>,
     files: Vec<FileInfo>,
     /// Files that cannot be shown as text, so none of their lines are accounted for.
     skipped: Vec<Skipped>,
@@ -51,9 +71,22 @@ fn main() -> Result<()> {
     let (base, head) = resolve_range(&repo, &cli.range)?;
     let raw = repo.changed_files(&base, &head)?;
     let (pairs, skipped) = load_pairs(&repo, &raw)?;
+    let backend: Option<Box<dyn Backend>> = match cli.backend {
+        BackendChoice::Sem => Some(Box::new(sen_backend_sem::SemCore::new())),
+        BackendChoice::None => None,
+    };
+    let claims = match &backend {
+        Some(b) => b.analyze(&pairs)?,
+        None => Vec::new(),
+    };
+    let grouping = match cli.group {
+        Group::Item => Grouping::Item,
+        Group::Hunk => Grouping::Hunk,
+    };
     let report = Report {
         files: raw.iter().map(file_info).collect(),
-        changes: sen_core::account(&pairs),
+        changes: sen_core::account(&pairs, &claims, grouping),
+        backend: backend.map(|b| b.name().to_owned()),
         skipped,
         base,
         head,
@@ -148,15 +181,19 @@ fn file_info(c: &RawChange) -> FileInfo {
 
 fn print_summary(r: &Report) {
     let lines = |c: &Change| -> usize {
-        c.before.iter().chain(&c.after).map(|s| s.lines.clone().count()).sum()
+        c.before.iter().chain(&c.after).flat_map(|r| &r.changed).map(|l| l.end - l.start + 1).sum()
     };
     println!("{}..{}: {} files, {} changes", &r.base[..12], &r.head[..12], r.files.len(), r.changes.len());
-    for kind in [Kind::Unexplained, Kind::MovedEdited, Kind::Moved, Kind::Renamed, Kind::Reordered, Kind::Cosmetic] {
-        let of_kind: Vec<_> = r.changes.iter().filter(|c| c.kind == kind).collect();
-        if !of_kind.is_empty() {
-            let n: usize = of_kind.iter().map(|c| lines(c)).sum();
-            println!("  {kind:?}: {} changes, {n} lines", of_kind.len());
-        }
+    for c in &r.changes {
+        let at = c.after.iter().chain(&c.before).find(|r| !r.changed.is_empty()).expect("changed lines");
+        let label = c.label.as_deref().unwrap_or("(outside items)");
+        println!(
+            "  {:<12} {label} at {}:{} ({} lines)",
+            c.verdict.name(),
+            at.path.display(),
+            at.changed[0].start,
+            lines(c)
+        );
     }
     for s in &r.skipped {
         println!("  skipped {} ({})", s.path.display(), s.reason);

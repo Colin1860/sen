@@ -10,7 +10,9 @@ publish = false
 [dependencies]
 eyre.workspace = true
 imara-diff = "0.2.0"
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 serde = { workspace = true, features = ["derive"] }
+syn = { version = "3.0.10", default-features = false, features = ["full", "parsing", "visit", "printing"] }
 
 [dev-dependencies]
 proptest = "1.12.0"

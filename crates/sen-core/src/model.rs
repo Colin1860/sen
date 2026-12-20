@@ -14,7 +14,7 @@ pub struct FilePair {
     pub after: Option<String>,
 }
 
-/// A range of whole lines in one file, 1-based and inclusive.
+/// A range of whole lines in one file, 1-based and inclusive. Used by backends.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Span {
     pub path: PathBuf,
@@ -45,49 +45,114 @@ pub enum Relation {
     Deleted,
 }
 
-/// A group of changed lines with one kind. Every changed line belongs to exactly one `Change`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Change {
-    /// Changed lines on the before side (removed or moved away).
-    pub before: Vec<Span>,
-    /// Changed lines on the after side (added or moved here).
-    pub after: Vec<Span>,
-    pub kind: Kind,
-    pub evidence: Evidence,
-    pub caveats: Vec<Caveat>,
-    /// The whole items to show around the changed lines. The UI never shows less than this.
-    pub context: Context,
-    /// A short label, for example a function name. Empty when unknown.
-    pub label: String,
-}
-
-/// The enclosing item on each side: a function, type, Nix binding or YAML section,
-/// or the whole file when no item is known.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct Context {
-    pub before: Vec<Span>,
-    pub after: Vec<Span>,
-}
-
+/// Lines `start..=end`, 1-based.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum Kind {
-    Unexplained,
-    MovedEdited,
-    Extracted,
-    Inlined,
-    Moved,
-    Renamed,
-    Reordered,
-    Cosmetic,
+pub struct Lines {
+    pub start: usize,
+    pub end: usize,
 }
 
-impl Kind {
-    /// Whether lines of this kind still need careful reading.
-    pub fn needs_reading(self) -> bool {
-        matches!(self, Kind::Unexplained | Kind::MovedEdited | Kind::Extracted | Kind::Inlined)
+impl Lines {
+    pub fn iter(self) -> RangeInclusive<usize> {
+        self.start..=self.end
+    }
+
+    pub fn contains(self, line: usize) -> bool {
+        self.start <= line && line <= self.end
     }
 }
 
+/// A group of changed lines with one verdict. Every changed line belongs to exactly one `Change`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    /// The item's name, for example "insert". `None` for lines outside any known item.
+    pub label: Option<String>,
+    /// Empty when there is nothing to show on that side (an added or deleted item).
+    /// Several regions only for extract and inline, later.
+    pub before: Vec<Region>,
+    pub after: Vec<Region>,
+    pub verdict: Verdict,
+}
+
+/// One side of a change: the whole item to show, and the changed lines in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Region {
+    pub path: PathBuf,
+    /// The enclosing item, or the whole file when none is known. Never less than this is shown.
+    pub item: Lines,
+    /// Highlighted lines, each inside `item`. Empty when only the other side changed.
+    pub changed: Vec<Lines>,
+}
+
+/// What the core concluded about a change. Only checked verdicts need no reading.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum Verdict {
+    /// Not explained by any check. `claimed`: the backend's unchecked guess, if any.
+    Unexplained { claimed: Option<Relation> },
+    /// Moved, and also edited: the edit needs reading.
+    MovedEdited,
+    /// Same code in another place.
+    Moved { evidence: Evidence, caveats: Vec<Caveat> },
+    /// Same code in another order, where order does not matter.
+    Reordered { evidence: Evidence, caveats: Vec<Caveat> },
+    /// Same tokens up to a one-to-one renaming of the item's name and its own locals.
+    Renamed { renames: Vec<Rename>, caveats: Vec<Caveat> },
+    /// Only formatting or comments differ.
+    Cosmetic { evidence: Evidence, caveats: Vec<Caveat> },
+}
+
+impl Verdict {
+    /// Whether the change still needs careful reading.
+    pub fn needs_reading(&self) -> bool {
+        matches!(self, Verdict::Unexplained { .. } | Verdict::MovedEdited)
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Verdict::Unexplained { .. } => "Unexplained",
+            Verdict::MovedEdited => "MovedEdited",
+            Verdict::Moved { .. } => "Moved",
+            Verdict::Reordered { .. } => "Reordered",
+            Verdict::Renamed { .. } => "Renamed",
+            Verdict::Cosmetic { .. } => "Cosmetic",
+        }
+    }
+
+    pub fn caveats(&self) -> &[Caveat] {
+        match self {
+            Verdict::Unexplained { .. } | Verdict::MovedEdited => &[],
+            Verdict::Moved { caveats, .. }
+            | Verdict::Reordered { caveats, .. }
+            | Verdict::Renamed { caveats, .. }
+            | Verdict::Cosmetic { caveats, .. } => caveats,
+        }
+    }
+
+    pub(crate) fn caveats_mut(&mut self) -> Option<&mut Vec<Caveat>> {
+        match self {
+            Verdict::Unexplained { .. } | Verdict::MovedEdited => None,
+            Verdict::Moved { caveats, .. }
+            | Verdict::Reordered { caveats, .. }
+            | Verdict::Renamed { caveats, .. }
+            | Verdict::Cosmetic { caveats, .. } => Some(caveats),
+        }
+    }
+
+    /// Order in a list: what needs reading first.
+    pub(crate) fn rank(&self) -> u8 {
+        match self {
+            Verdict::Unexplained { .. } => 0,
+            Verdict::MovedEdited => 1,
+            Verdict::Moved { .. } => 2,
+            Verdict::Renamed { .. } => 3,
+            Verdict::Reordered { .. } => 4,
+            Verdict::Cosmetic { .. } => 5,
+        }
+    }
+}
+
+/// How a checked verdict was proven.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Evidence {
     SameText,
@@ -95,17 +160,40 @@ pub enum Evidence {
     SameAst,
     SameValue,
     SameDerivation,
-    BackendOnly,
-    None,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// Something that may make the same text behave differently. Shown with the change.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Caveat {
-    ImportsChanged,
+    /// Names used in the item are imported from elsewhere, or no longer imported.
+    ImportsChanged(Vec<ImportChange>),
+    /// The `*` imports of the old and new file differ.
+    GlobImportsChanged,
+    /// The item uses `self::` or `super::` and moved to another module.
+    RelativePathsMoved,
+    /// The imports could not be compared, because a file did not parse.
+    ImportsUnknown,
     AttributesChanged,
     VisibilityChanged,
+    /// A renamed name occurs inside a macro body or attribute.
     InsideMacro,
     OrderMatters,
+}
+
+/// How the meaning of a name used in an item changed between its old and new file.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ImportChange {
+    pub name: String,
+    /// The imported path, or `None` when the name is not imported in that file.
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+/// One name renamed inside a change.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Rename {
+    pub before: String,
+    pub after: String,
 }
 
 /// Proposes claims about a set of file pairs. The core checks every claim.

@@ -1,11 +1,17 @@
-//! Accounting: turn file pairs (and, later, checked claims) into changes that cover
-//! every changed line exactly once.
+//! Accounting: turn file pairs and untrusted claims into changes that cover every changed
+//! line exactly once.
+//!
+//! 1. The line diff decides which lines changed. Claims cannot add or remove any.
+//! 2. Each claim is checked. Only a passed check gives a kind that needs no reading.
+//! 3. Lines go to the innermost claim that covers them; the rest are `Unexplained`, per hunk.
+//! 4. Grouping: per item (one change per claim), or split further per hunk.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use crate::linediff::{self, Hunk};
-use crate::model::{Change, Context, Evidence, FilePair, Kind, Span};
+use crate::check::rust::{self, Compare, RenameScope};
+use crate::linediff;
+use crate::model::{Caveat, Change, Claim, Evidence, FilePair, Lines, Region, Relation, Rename, Span, Verdict};
 
 /// Which side of a diff a line is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -17,84 +23,386 @@ pub enum Side {
 /// One changed line: side, path and 1-based line number.
 pub type LineKey = (Side, PathBuf, usize);
 
+/// How changed lines are grouped into changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Grouping {
+    /// One change per item (function, type, ...), as the backend found them.
+    #[default]
+    Item,
+    /// As `Item`, then split along diff hunks. Moves across files stay whole.
+    Hunk,
+}
+
 /// Every changed line in `files`, as the line diff sees it.
 pub fn changed_lines(files: &[FilePair]) -> BTreeSet<LineKey> {
-    let mut out = BTreeSet::new();
-    for f in files {
-        for h in linediff::hunks(f.before.as_deref(), f.after.as_deref()) {
-            if let Some(p) = &f.old_path {
-                out.extend(h.before.clone().map(|i| (Side::Before, p.clone(), i + 1)));
-            }
-            if let Some(p) = &f.new_path {
-                out.extend(h.after.clone().map(|i| (Side::After, p.clone(), i + 1)));
-            }
-        }
-    }
-    out
+    Index::new(files).hunk_of.into_keys().collect()
 }
 
 /// Every line covered by `changes`, with duplicates kept so callers can detect them.
 pub fn covered_lines(changes: &[Change]) -> Vec<LineKey> {
     let mut out = Vec::new();
     for c in changes {
-        for s in &c.before {
-            out.extend(s.lines.clone().map(|i| (Side::Before, s.path.clone(), i)));
-        }
-        for s in &c.after {
-            out.extend(s.lines.clone().map(|i| (Side::After, s.path.clone(), i)));
+        for (side, regions) in [(Side::Before, &c.before), (Side::After, &c.after)] {
+            for r in regions {
+                for l in &r.changed {
+                    out.extend(l.iter().map(|i| (side, r.path.clone(), i)));
+                }
+            }
         }
     }
     out
 }
 
-/// Milestone 1: no backend. Each hunk becomes one `Unexplained` change, shown in its whole file.
-pub fn account(files: &[FilePair]) -> Vec<Change> {
-    let mut changes = Vec::new();
-    for f in files {
-        let context = whole_files(f);
-        for h in linediff::hunks(f.before.as_deref(), f.after.as_deref()) {
-            changes.push(unexplained(f, &h, context.clone()));
+pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<Change> {
+    let index = Index::new(files);
+    let mut taken: BTreeSet<LineKey> = BTreeSet::new();
+    let mut drafts = Vec::new();
+
+    let mut checked: Vec<(&Claim, Verdict)> =
+        claims.iter().filter_map(|c| index.verify(c).map(|v| (c, v))).collect();
+    // Innermost first: a method's own claim wins over its impl block's.
+    checked.sort_by_key(|(c, _)| c.before.iter().chain(&c.after).map(|s| s.lines.clone().count()).sum::<usize>());
+
+    for (claim, verdict) in checked {
+        let mut lines = BTreeSet::new();
+        for (side, spans) in [(Side::Before, &claim.before), (Side::After, &claim.after)] {
+            for s in spans {
+                for i in s.lines.clone() {
+                    let key = (side, s.path.clone(), i);
+                    if index.hunk_of.contains_key(&key) && !taken.contains(&key) {
+                        lines.insert(key);
+                    }
+                }
+            }
+        }
+        if lines.is_empty() {
+            continue;
+        }
+        taken.extend(lines.iter().cloned());
+        let label = (!claim.label.is_empty()).then(|| claim.label.clone());
+        drafts.push(Draft { lines, frames: (claim.before.clone(), claim.after.clone()), verdict, label });
+    }
+
+    // Leftovers: unexplained, one change per hunk, shown in the whole file.
+    let mut by_hunk: BTreeMap<(usize, usize), BTreeSet<LineKey>> = BTreeMap::new();
+    for (key, hunk) in &index.hunk_of {
+        if !taken.contains(key) {
+            by_hunk.entry(*hunk).or_default().insert(key.clone());
         }
     }
+    for ((pair, hunk), lines) in by_hunk {
+        let whole_hunk = lines.len() == index.hunk_size(pair, hunk);
+        let cosmetic = if whole_hunk { index.hunk_is_cosmetic(pair, hunk) } else { index.all_trivia(pair, &lines) };
+        let verdict = if cosmetic {
+            Verdict::Cosmetic { evidence: Evidence::SameTokens, caveats: Vec::new() }
+        } else {
+            Verdict::Unexplained { claimed: None }
+        };
+        drafts.push(Draft { lines, frames: index.whole_files(pair), verdict, label: None });
+    }
+
+    if grouping == Grouping::Hunk {
+        drafts = drafts.into_iter().flat_map(|d| index.split_per_hunk(d)).collect();
+    }
+    let mut changes: Vec<Change> = drafts.into_iter().map(Draft::into_change).collect();
     sort(&mut changes);
     changes
 }
 
-fn unexplained(f: &FilePair, h: &Hunk, context: Context) -> Change {
-    Change {
-        before: span(f.old_path.as_deref(), &h.before),
-        after: span(f.new_path.as_deref(), &h.after),
-        kind: Kind::Unexplained,
-        evidence: Evidence::None,
-        caveats: Vec::new(),
-        context,
-        label: String::new(),
+/// A change before its regions are built: its lines, and the items they are shown in.
+struct Draft {
+    lines: BTreeSet<LineKey>,
+    /// Items per side (before, after). Lines go to the first item that contains them.
+    frames: (Vec<Span>, Vec<Span>),
+    verdict: Verdict,
+    label: Option<String>,
+}
+
+impl Draft {
+    fn into_change(self) -> Change {
+        let side = |side: Side, frames: &[Span]| -> Vec<Region> {
+            let mut rest: BTreeSet<(PathBuf, usize)> =
+                self.lines.iter().filter(|(s, ..)| *s == side).map(|(_, p, l)| (p.clone(), *l)).collect();
+            let mut regions = Vec::new();
+            for f in frames {
+                let item = Lines { start: *f.lines.start(), end: *f.lines.end() };
+                let mine: Vec<usize> =
+                    rest.iter().filter(|(p, l)| *p == f.path && item.contains(*l)).map(|(_, l)| *l).collect();
+                for l in &mine {
+                    rest.remove(&(f.path.clone(), *l));
+                }
+                regions.push(Region { path: f.path.clone(), item, changed: runs(&mine) });
+            }
+            // Lines outside every frame (should not happen): shown on their own.
+            let mut by_path: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
+            for (p, l) in rest {
+                by_path.entry(p).or_default().push(l);
+            }
+            for (path, ls) in by_path {
+                for run in runs(&ls) {
+                    regions.push(Region { path: path.clone(), item: run, changed: vec![run] });
+                }
+            }
+            regions
+        };
+        Change {
+            before: side(Side::Before, &self.frames.0),
+            after: side(Side::After, &self.frames.1),
+            label: self.label,
+            verdict: self.verdict,
+        }
     }
 }
 
-/// A 0-based half-open range as a 1-based span; nothing for an empty range.
-fn span(path: Option<&Path>, r: &std::ops::Range<usize>) -> Vec<Span> {
-    match path {
-        Some(p) if !r.is_empty() => vec![Span { path: p.to_owned(), lines: r.start + 1..=r.end }],
-        _ => Vec::new(),
+/// Sorted line numbers as contiguous runs.
+fn runs(lines: &[usize]) -> Vec<Lines> {
+    let mut out: Vec<Lines> = Vec::new();
+    for &l in lines {
+        match out.last_mut() {
+            Some(r) if r.end + 1 == l => r.end = l,
+            _ => out.push(Lines { start: l, end: l }),
+        }
+    }
+    out
+}
+
+struct Index<'a> {
+    files: &'a [FilePair],
+    /// Path to (file pair index, lines incl. line ends), per side.
+    old: HashMap<&'a Path, (usize, Vec<&'a str>)>,
+    new: HashMap<&'a Path, (usize, Vec<&'a str>)>,
+    /// Every changed line, with the (file pair, hunk) it belongs to.
+    hunk_of: BTreeMap<LineKey, (usize, usize)>,
+    /// The hunks of each file pair.
+    hunks: Vec<Vec<linediff::Hunk>>,
+}
+
+impl<'a> Index<'a> {
+    fn new(files: &'a [FilePair]) -> Self {
+        let mut index = Index { files, old: HashMap::new(), new: HashMap::new(), hunk_of: BTreeMap::new(), hunks: Vec::new() };
+        for (fi, f) in files.iter().enumerate() {
+            if let (Some(p), Some(t)) = (&f.old_path, &f.before) {
+                index.old.insert(p, (fi, t.split_inclusive('\n').collect()));
+            }
+            if let (Some(p), Some(t)) = (&f.new_path, &f.after) {
+                index.new.insert(p, (fi, t.split_inclusive('\n').collect()));
+            }
+            let hunks = linediff::hunks(f.before.as_deref(), f.after.as_deref());
+            for (hi, h) in hunks.iter().enumerate() {
+                if let Some(p) = &f.old_path {
+                    for i in h.before.clone() {
+                        index.hunk_of.insert((Side::Before, p.clone(), i + 1), (fi, hi));
+                    }
+                }
+                if let Some(p) = &f.new_path {
+                    for i in h.after.clone() {
+                        index.hunk_of.insert((Side::After, p.clone(), i + 1), (fi, hi));
+                    }
+                }
+            }
+            index.hunks.push(hunks);
+        }
+        index
+    }
+
+    fn hunk_size(&self, pair: usize, hunk: usize) -> usize {
+        let h = &self.hunks[pair][hunk];
+        let f = &self.files[pair];
+        f.old_path.as_ref().map_or(0, |_| h.before.len()) + f.new_path.as_ref().map_or(0, |_| h.after.len())
+    }
+
+    /// For Rust: every line is whitespace or a plain comment, outside any literal, on its side.
+    /// Used for leftovers of a hunk that a claim took part of.
+    fn all_trivia(&self, pair: usize, lines: &BTreeSet<LineKey>) -> bool {
+        let f = &self.files[pair];
+        let trivia = |path: &Option<PathBuf>, text: &Option<String>| match (path, text) {
+            (Some(p), Some(t)) if is_rust(p) => rust::trivia_lines(t),
+            _ => None,
+        };
+        let (tb, ta) = (trivia(&f.old_path, &f.before), trivia(&f.new_path, &f.after));
+        lines.iter().all(|(side, _, l)| {
+            let t = if *side == Side::Before { &tb } else { &ta };
+            t.as_ref().is_some_and(|t| t.contains(l))
+        })
+    }
+
+    /// For Rust: applying only this hunk to the old file leaves its tokens unchanged, so the
+    /// hunk changes nothing but whitespace or comments. Lexing whole files keeps a blank line
+    /// inside a string literal from passing.
+    fn hunk_is_cosmetic(&self, pair: usize, hunk: usize) -> bool {
+        let f = &self.files[pair];
+        let (Some(op), Some(np), Some(before), Some(after)) = (&f.old_path, &f.new_path, &f.before, &f.after) else {
+            return false;
+        };
+        if !(is_rust(op) && is_rust(np)) {
+            return false;
+        }
+        let h = &self.hunks[pair][hunk];
+        let old: Vec<&str> = before.split_inclusive('\n').collect();
+        let new: Vec<&str> = after.split_inclusive('\n').collect();
+        let patched: String = old[..h.before.start]
+            .iter()
+            .chain(&new[h.after.clone()])
+            .chain(&old[h.before.end..])
+            .copied()
+            .collect();
+        match (rust::tokens(before), rust::tokens(&patched)) {
+            (Some(a), Some(b)) => a.toks == b.toks,
+            _ => false,
+        }
+    }
+
+    fn side(&self, side: Side) -> &HashMap<&'a Path, (usize, Vec<&'a str>)> {
+        match side {
+            Side::Before => &self.old,
+            Side::After => &self.new,
+        }
+    }
+
+    /// The text of a span, or `None` if the span is not inside a file on that side.
+    fn text(&self, side: Side, s: &Span) -> Option<String> {
+        let (_, lines) = self.side(side).get(s.path.as_path())?;
+        let (start, end) = (*s.lines.start(), *s.lines.end());
+        if start == 0 || start > end || end > lines.len() {
+            return None;
+        }
+        Some(lines[start - 1..end].concat())
+    }
+
+    fn file_text(&self, side: Side, path: &Path) -> Option<&'a str> {
+        let (fi, _) = self.side(side).get(path)?;
+        let f = &self.files[*fi];
+        match side {
+            Side::Before => f.before.as_deref(),
+            Side::After => f.after.as_deref(),
+        }
+    }
+
+    fn has_changed_line(&self, side: Side, spans: &[Span]) -> bool {
+        spans.iter().any(|s| s.lines.clone().any(|i| self.hunk_of.contains_key(&(side, s.path.clone(), i))))
+    }
+
+    /// Checks a claim. `None`: the claim is malformed and ignored.
+    fn verify(&self, claim: &Claim) -> Option<Verdict> {
+        if claim.before.is_empty() && claim.after.is_empty() {
+            return None;
+        }
+        for (side, spans) in [(Side::Before, &claim.before), (Side::After, &claim.after)] {
+            for s in spans {
+                self.text(side, s)?;
+            }
+        }
+        let unchecked = Verdict::Unexplained { claimed: Some(claim.relation) };
+        let ([b], [a]) = (claim.before.as_slice(), claim.after.as_slice()) else {
+            return Some(unchecked);
+        };
+        if !matches!(
+            claim.relation,
+            Relation::Same | Relation::Moved | Relation::Renamed | Relation::Reordered | Relation::Edited
+        ) {
+            return Some(unchecked);
+        }
+        // A pairing with an unchanged side would hide a real deletion or addition.
+        if !self.has_changed_line(Side::Before, &claim.before) || !self.has_changed_line(Side::After, &claim.after) {
+            return Some(unchecked);
+        }
+        let moved = b.path != a.path || matches!(claim.relation, Relation::Moved | Relation::Reordered);
+        let fallback = if moved { Verdict::MovedEdited } else { unchecked };
+        if !(is_rust(&b.path) && is_rust(&a.path)) {
+            // Checks for other languages come later; until then nothing is taken on trust.
+            return Some(fallback);
+        }
+        let (bt, at) = (self.text(Side::Before, b)?, self.text(Side::After, a)?);
+        // Only whole items: a moved `}` line can change what a block contains.
+        if RenameScope::of(&bt).is_none() || RenameScope::of(&at).is_none() {
+            return Some(fallback);
+        }
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        let mut v = if bt == at {
+            let (evidence, caveats) = (Evidence::SameText, Vec::new());
+            if claim.relation == Relation::Reordered {
+                Verdict::Reordered { evidence, caveats }
+            } else {
+                Verdict::Moved { evidence, caveats }
+            }
+        } else {
+            match rust::compare(&bt, &at) {
+                Compare::SameTokens if moved => Verdict::Moved { evidence: Evidence::SameTokens, caveats: Vec::new() },
+                Compare::SameTokens => Verdict::Cosmetic { evidence: Evidence::SameTokens, caveats: Vec::new() },
+                Compare::Renamed { renames, in_macro } => {
+                    pairs = renames.clone();
+                    Verdict::Renamed {
+                        renames: renames.into_iter().map(|(before, after)| Rename { before, after }).collect(),
+                        caveats: if in_macro { vec![Caveat::InsideMacro] } else { Vec::new() },
+                    }
+                }
+                Compare::Different => return Some(fallback),
+            }
+        };
+        let imports = match (self.file_text(Side::Before, &b.path), self.file_text(Side::After, &a.path)) {
+            (Some(fb), Some(fa)) => rust::check_imports(&bt, fb, fa, b.path != a.path, &pairs),
+            _ => None,
+        };
+        let caveats = v.caveats_mut().expect("a checked verdict");
+        match imports {
+            None => caveats.push(Caveat::ImportsUnknown),
+            Some(c) => {
+                if !c.changed.is_empty() {
+                    caveats.push(Caveat::ImportsChanged(c.changed));
+                }
+                if c.globs_changed {
+                    caveats.push(Caveat::GlobImportsChanged);
+                }
+                if c.relative_paths_moved {
+                    caveats.push(Caveat::RelativePathsMoved);
+                }
+            }
+        }
+        caveats.sort();
+        Some(v)
+    }
+
+    fn whole_files(&self, pair: usize) -> (Vec<Span>, Vec<Span>) {
+        let f = &self.files[pair];
+        let whole = |path: &Option<PathBuf>, text: &Option<String>| match (path, text) {
+            (Some(p), Some(t)) if linediff::line_count(t) > 0 => {
+                vec![Span { path: p.clone(), lines: 1..=linediff::line_count(t) }]
+            }
+            _ => Vec::new(),
+        };
+        (whole(&f.old_path, &f.before), whole(&f.new_path, &f.after))
+    }
+
+    /// Splits a draft along hunks, unless its lines span several file pairs (a move).
+    fn split_per_hunk(&self, d: Draft) -> Vec<Draft> {
+        let hunks: BTreeSet<(usize, usize)> = d.lines.iter().filter_map(|k| self.hunk_of.get(k).copied()).collect();
+        let pairs: BTreeSet<usize> = hunks.iter().map(|(p, _)| *p).collect();
+        if hunks.len() <= 1 || pairs.len() > 1 {
+            return vec![d];
+        }
+        hunks
+            .into_iter()
+            .map(|h| Draft {
+                lines: d.lines.iter().filter(|k| self.hunk_of.get(*k) == Some(&h)).cloned().collect(),
+                frames: d.frames.clone(),
+                verdict: d.verdict.clone(),
+                label: d.label.clone(),
+            })
+            .collect()
     }
 }
 
-fn whole_files(f: &FilePair) -> Context {
-    let whole = |path: &Option<PathBuf>, text: &Option<String>| match (path, text) {
-        (Some(p), Some(t)) => span(Some(p), &(0..linediff::line_count(t))),
-        _ => Vec::new(),
-    };
-    Context { before: whole(&f.old_path, &f.before), after: whole(&f.new_path, &f.after) }
+fn is_rust(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e == "rs")
 }
 
-/// Unexplained first, then by position.
+/// What needs reading first, then by kind, then by position.
 fn sort(changes: &mut [Change]) {
     let pos = |c: &Change| {
-        let s = c.after.first().or(c.before.first());
-        s.map(|s| (s.path.clone(), *s.lines.start()))
+        let r = c.after.iter().chain(&c.before).find(|r| !r.changed.is_empty());
+        r.map(|r| (r.path.clone(), r.changed[0].start))
     };
-    changes.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| pos(a).cmp(&pos(b))));
+    changes.sort_by_key(|c| (c.verdict.rank(), pos(c)));
 }
 
 #[cfg(test)]
@@ -110,29 +418,99 @@ mod tests {
         }
     }
 
+    fn span(p: &str, l: std::ops::RangeInclusive<usize>) -> Span {
+        Span { path: p.into(), lines: l }
+    }
+
+    fn claim(before: Vec<Span>, after: Vec<Span>, relation: Relation) -> Claim {
+        Claim { before, after, relation, label: "x".into() }
+    }
+
     #[test]
-    fn edited_line_is_one_unexplained_change_with_whole_file_context() {
+    fn no_claims_one_unexplained_change_per_hunk() {
         let f = pair(Some("a.rs"), Some("a.rs"), Some("1\n2\n3\n"), Some("1\nX\n3\n"));
-        let c = account(&[f]);
+        let c = account(&[f], &[], Grouping::Item);
         assert_eq!(c.len(), 1);
-        assert_eq!(c[0].kind, Kind::Unexplained);
-        assert_eq!(c[0].before, vec![Span { path: "a.rs".into(), lines: 2..=2 }]);
-        assert_eq!(c[0].after, vec![Span { path: "a.rs".into(), lines: 2..=2 }]);
-        assert_eq!(c[0].context.after, vec![Span { path: "a.rs".into(), lines: 1..=3 }]);
+        assert_eq!(c[0].verdict, Verdict::Unexplained { claimed: None });
+        let whole = Lines { start: 1, end: 3 };
+        let two = Lines { start: 2, end: 2 };
+        assert_eq!(c[0].before, vec![Region { path: "a.rs".into(), item: whole, changed: vec![two] }]);
+        assert_eq!(c[0].after, vec![Region { path: "a.rs".into(), item: whole, changed: vec![two] }]);
     }
 
     #[test]
-    fn deleted_file_has_only_before_lines() {
-        let f = pair(Some("gone.rs"), None, Some("a\nb\n"), None);
-        let c = account(&[f]);
-        assert_eq!(c.len(), 1);
-        assert!(c[0].after.is_empty() && c[0].context.after.is_empty());
-        assert_eq!(c[0].before[0].lines, 1..=2);
+    fn moved_function_across_files_is_moved_with_import_caveat() {
+        let f1 = pair(
+            Some("a.rs"), Some("a.rs"),
+            Some("use std::time::Instant;\n\nfn keep() {}\n\nfn mv() {\n    Instant::now();\n}\n"),
+            Some("use std::time::Instant;\n\nfn keep() {}\n"),
+        );
+        let f2 = pair(
+            Some("b.rs"), Some("b.rs"),
+            Some("fn other() {}\n"),
+            Some("use tokio::time::Instant;\n\nfn other() {}\n\nfn mv() {\n    Instant::now();\n}\n"),
+        );
+        let claims = [claim(vec![span("a.rs", 5..=7)], vec![span("b.rs", 5..=7)], Relation::Moved)];
+        let c = account(&[f1, f2], &claims, Grouping::Item);
+        let moved: Vec<_> = c.iter().filter(|c| matches!(c.verdict, Verdict::Moved { .. })).collect();
+        assert_eq!(moved.len(), 1);
+        let Verdict::Moved { evidence, caveats } = &moved[0].verdict else { unreachable!() };
+        assert_eq!(*evidence, Evidence::SameText);
+        assert!(matches!(&caveats[..], [Caveat::ImportsChanged(v)] if v[0].name == "Instant"));
+        assert_eq!(moved[0].before[0].item, Lines { start: 5, end: 7 });
+        assert_eq!(moved[0].after[0].path, PathBuf::from("b.rs"));
+        // The new `use` line and the blank lines stay unexplained.
+        assert!(c.iter().any(|c| c.verdict.needs_reading()));
     }
 
     #[test]
-    fn pure_rename_has_no_changes() {
-        let f = pair(Some("a.rs"), Some("b.rs"), Some("x\n"), Some("x\n"));
-        assert!(account(&[f]).is_empty());
+    fn reflow_is_cosmetic() {
+        let f = pair(Some("a.rs"), Some("a.rs"), Some("fn f(a: u8, b: u8) {}\n"), Some("fn f(\n    a: u8,\n    b: u8,\n) {}\n"));
+        let claims = [claim(vec![span("a.rs", 1..=1)], vec![span("a.rs", 1..=4)], Relation::Edited)];
+        let c = account(&[f], &claims, Grouping::Item);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].verdict, Verdict::Cosmetic { evidence: Evidence::SameTokens, caveats: vec![] });
+    }
+
+    #[test]
+    fn pairing_with_an_unchanged_copy_does_not_hide_a_deletion() {
+        // Two identical functions; one is deleted. A claim pairs it with the one that stays.
+        let f = pair(Some("a.rs"), Some("a.rs"), Some("fn f() {}\nfn f() {}\n"), Some("fn f() {}\n"));
+        let claims = [claim(vec![span("a.rs", 2..=2)], vec![span("a.rs", 1..=1)], Relation::Moved)];
+        let c = account(&[f], &claims, Grouping::Item);
+        assert!(c.iter().all(|c| c.verdict.needs_reading()));
+    }
+
+    #[test]
+    fn moved_closing_brace_is_not_a_move() {
+        let f = pair(Some("a.rs"), Some("a.rs"), Some("fn f() {\n    a();\n}\nb();\n"), Some("fn f() {\n    a();\nb();\n}\n"));
+        let claims = [claim(vec![span("a.rs", 3..=3)], vec![span("a.rs", 4..=4)], Relation::Moved)];
+        let c = account(&[f], &claims, Grouping::Item);
+        assert!(c.iter().all(|c| c.verdict.needs_reading()));
+    }
+
+    #[test]
+    fn blank_and_comment_lines_outside_items_are_cosmetic() {
+        let f = pair(Some("a.rs"), Some("a.rs"), Some("fn a() {}\nfn b() {}\n"), Some("fn a() {}\n\n// b does nothing\nfn b() {}\n"));
+        let c = account(&[f], &[], Grouping::Item);
+        assert_eq!(c.len(), 1);
+        assert!(matches!(c[0].verdict, Verdict::Cosmetic { .. }));
+    }
+
+    #[test]
+    fn blank_line_inside_a_string_is_not_cosmetic() {
+        let f = pair(Some("a.rs"), Some("a.rs"), Some("m! { \"a\nb\" }\n"), Some("m! { \"a\n\nb\" }\n"));
+        let c = account(&[f], &[], Grouping::Item);
+        assert!(c.iter().all(|c| c.verdict.needs_reading()));
+    }
+
+    #[test]
+    fn hunk_grouping_splits_an_item_but_not_a_move() {
+        let before = "fn f() {\n    a();\n    b();\n    c();\n    d();\n}\n";
+        let after = "fn f() {\n    A();\n    b();\n    c();\n    D();\n}\n";
+        let f = pair(Some("a.rs"), Some("a.rs"), Some(before), Some(after));
+        let claims = [claim(vec![span("a.rs", 1..=6)], vec![span("a.rs", 1..=6)], Relation::Edited)];
+        assert_eq!(account(std::slice::from_ref(&f), &claims, Grouping::Item).len(), 1);
+        assert_eq!(account(&[f], &claims, Grouping::Hunk).len(), 2);
     }
 }

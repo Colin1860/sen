@@ -18,3 +18,4 @@ sen-core.workspace = true
 sen-repo.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+sen-backend-sem.workspace = true
