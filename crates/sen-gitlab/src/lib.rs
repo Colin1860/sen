@@ -3,6 +3,7 @@
 //!
 //! The token is read from `GITLAB_TOKEN`, else from the `glab` CLI. It is sent only in the
 //! `PRIVATE-TOKEN` header, only over https, never with a redirect, and never logged or stored.
+//! Without a token the API is asked anonymously, which works for public projects.
 
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -103,7 +104,7 @@ struct ApiDiffRefs {
 
 /// Reads one merge request from the GitLab API.
 pub fn fetch(url: &MrUrl) -> Result<MergeRequest> {
-    let token = token(url)?;
+    let token = token(url);
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(30)))
         .http_status_as_error(false)
@@ -112,21 +113,23 @@ pub fn fetch(url: &MrUrl) -> Result<MergeRequest> {
         .user_agent(concat!("sen/", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
-    let mut res = agent
-        .get(&url.api())
-        .header("PRIVATE-TOKEN", &token)
-        .call()
-        .wrap_err_with(|| format!("asking {} about !{}", url.host, url.iid))?;
+    let mut req = agent.get(&url.api());
+    if let Some(token) = &token {
+        req = req.header("PRIVATE-TOKEN", token);
+    }
+    let mut res = req.call().wrap_err_with(|| format!("asking {} about !{}", url.host, url.iid))?;
+    let hint = if token.is_some() {
+        ""
+    } else {
+        " No token was used, so only public projects can be read: set GITLAB_TOKEN (read_api scope) for others."
+    };
     match res.status().as_u16() {
         200 => {}
-        401 => bail!("GitLab at {} did not accept the token (401). It needs the read_api scope.", url.host),
-        403 => bail!("the token may not read {} (403).", url.project),
-        404 => bail!(
-            "GitLab at {} has no merge request !{} in {} that this token can see (404).",
-            url.host,
-            url.iid,
-            url.project
-        ),
+        401 if token.is_some() => {
+            bail!("GitLab at {} did not accept the token (401). It needs the read_api scope.", url.host)
+        }
+        s @ (401 | 403) => bail!("{} on {} cannot be read ({s}).{hint}", url.project, url.host),
+        404 => bail!("GitLab at {} has no merge request !{} in {} that can be seen (404).{hint}", url.host, url.iid, url.project),
         s => bail!("GitLab at {} answered {s} for !{}.", url.host, url.iid),
     }
     let mr: ApiMr = res.body_mut().read_json().wrap_err("reading GitLab's answer")?;
@@ -151,12 +154,12 @@ fn is_sha(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// `GITLAB_TOKEN`, else the token `glab` has stored for this host.
-fn token(url: &MrUrl) -> Result<String> {
+/// `GITLAB_TOKEN`, else the token `glab` has stored for this host, else none.
+fn token(url: &MrUrl) -> Option<String> {
     if let Ok(t) = std::env::var("GITLAB_TOKEN") {
         let t = t.trim().to_owned();
         if !t.is_empty() {
-            return Ok(t);
+            return Some(t);
         }
     }
     let out = Command::new("glab")
@@ -169,13 +172,10 @@ fn token(url: &MrUrl) -> Result<String> {
     {
         let t = String::from_utf8_lossy(&out.stdout).trim().to_owned();
         if !t.is_empty() {
-            return Ok(t);
+            return Some(t);
         }
     }
-    bail!(
-        "no GitLab token: set GITLAB_TOKEN (a token with the read_api scope), or log in with `glab auth login --hostname {}`",
-        url.hostname()
-    )
+    None
 }
 
 /// Whether a git remote URL points at this project: https, ssh or scp-like, with or
