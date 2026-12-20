@@ -14,9 +14,18 @@
   let { report, ordered, selected, read, onselect }: Props = $props();
 
   const inGroup = (g: Group) => ordered.filter(([c]) => groupOf(c) === g);
+  /** Items the change takes away or adds, counted. */
+  const removed = $derived(report.changes.filter((c) => lifecycle(c) === 'removed').length);
+  const added = $derived(report.changes.filter((c) => lifecycle(c) === 'new').length);
 </script>
 
 <aside>
+  {#if removed || added}
+    <p class="tally">
+      {#if removed}<span class="tag removed">{removed} removed</span>{/if}
+      {#if added}<span class="tag new">{added} new</span>{/if}
+    </p>
+  {/if}
   {#each GROUPS as g}
     {#if inGroup(g).length}
       <h2>{groupTitles[g]}</h2>
@@ -42,7 +51,8 @@
 
 <style>
   h2 { font-size: 15px; margin: 18px 0 6px 12px; }
-  h2:first-child { margin-top: 4px; }
+  h2:first-child, .tally + h2 { margin-top: 4px; }
+  .tally { margin: 0 0 12px 12px; }
   .item {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; min-height: 48px; text-align: left;
     background: transparent; border: 0; border-radius: 10px; padding: 6px 12px; color: var(--ink);
