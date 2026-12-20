@@ -24,7 +24,7 @@ export const groupTitles: Record<Group, string> = {
   movedChanged: 'Moved and changed',
   imports: 'Only imports',
   moved: 'Moved',
-  looks: 'Only looks different',
+  looks: 'Cosmetics',
 };
 
 export const fileName = (p: string) => p.split('/').pop() ?? p;
