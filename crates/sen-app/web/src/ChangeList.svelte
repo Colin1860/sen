@@ -56,7 +56,11 @@
   {/if}
   {#each GROUPS as g}
     {#if inGroup(g).length}
-      <h2>{groupTitles[g]}</h2>
+      <section>
+      <h2 class={{ first: g === 'reading' }}>
+        {groupTitles[g]}
+        <span class="count" title="Read, of all in this section">{inGroup(g).filter(([, i]) => read.has(i)).length} of {inGroup(g).length}</span>
+      </h2>
       {#each inGroup(g) as [c, i] (i)}
         <button class={['item', { on: i === selected }]} onclick={() => choose(i)}>
           <span class={['code', { gone: lifecycle(c) === 'removed' }]}>{name(c)}</span>
@@ -68,26 +72,38 @@
           {#if read.has(i)}<span class="tick" aria-label="read">✓</span>{/if}
         </button>
       {/each}
+      </section>
     {/if}
   {/each}
   {#if report.skipped.length}
-    <h2>Not shown</h2>
+    <section>
+    <h2>Not shown <span class="count">{report.skipped.length}</span></h2>
     {#each report.skipped as s}
       <p class="skipped"><span class="code">{fileName(s.path)}</span> <small>{s.reason}</small></p>
     {/each}
+    </section>
   {/if}
 </aside>
 
 <style>
-  aside { min-height: 0; overflow-y: auto; padding: 20px 0 40px 12px; }
-  h2 { font-size: 15px; margin: 18px 0 6px 12px; }
-  h2:first-child, .tally + h2 { margin-top: 4px; }
+  aside { min-height: 0; overflow-y: auto; padding: 0 0 40px 12px; }
+  /* Not padding: pinned headings would stop below it. */
+  aside::before { content: ''; display: block; height: 20px; }
+  /* A section's heading stays pinned while its changes scroll by. */
+  section { margin-bottom: 22px; }
+  h2 {
+    position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    margin: 0 0 6px; padding: 10px 12px 8px; background: var(--ground);
+    border-top: 2px solid var(--hair); font-size: 18px; line-height: 1.25;
+  }
+  h2.first { border-top-color: var(--action); color: var(--action); }
+  .count { font-size: 12px; font-weight: 400; color: var(--sub); white-space: nowrap; }
   .tally { margin: 0 0 12px 12px; }
   .item {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; min-height: 48px; text-align: left;
     background: transparent; border: 0; border-radius: 10px; padding: 6px 12px; color: var(--ink);
   }
-  .item { scroll-margin: 12px 0; }
+  .item { scroll-margin: 52px 0 12px; }
   .item:hover { background: var(--hover); }
   .item.on { background: var(--paper); }
   .item small { grid-column: 1; color: var(--sub); font-size: 13px; }
