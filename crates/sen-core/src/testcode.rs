@@ -7,15 +7,19 @@ use crate::model::Lines;
 
 /// Why an item is test code, in a few words; `None` when it does not look like a test.
 pub fn why_test(path: &Path, text: Option<&str>, item: Option<&Lines>) -> Option<String> {
+    let rust = path.extension().is_some_and(|e| e == "rs");
+    // The item's own attribute first: it says that this is a test, not only test code.
+    if let (true, Some(text), Some(item)) = (rust, text, item)
+        && let Some(a) = own_attribute(&text.lines().collect::<Vec<_>>(), item)
+    {
+        return Some(format!("marked {a}"));
+    }
     if let Some(why) = test_file(path) {
         return Some(why);
     }
     let (text, item) = (text?, item?);
-    if path.extension().is_some_and(|e| e == "rs") {
+    if rust {
         let lines: Vec<&str> = text.lines().collect();
-        if let Some(a) = own_attribute(&lines, item) {
-            return Some(format!("marked {a}"));
-        }
         if let Some(m) = test_module_around(&lines, item) {
             return Some(format!("inside #[cfg(test)] mod {m}"));
         }
@@ -88,7 +92,8 @@ fn own_attribute(lines: &[&str], item: &Lines) -> Option<&'static str> {
             return Some(a);
         }
         let t = l.trim();
-        if !(t.starts_with("#[") || t.starts_with("///") || t.starts_with("//")) {
+        // An item's range can start on the blank line above it.
+        if !(t.is_empty() || t.starts_with("#[") || t.starts_with("///") || t.starts_with("//")) {
             break;
         }
     }
@@ -158,6 +163,17 @@ pub fn after() {}
 
     fn why(path: &str, start: usize, end: usize) -> Option<String> {
         why_test(Path::new(path), Some(SRC), Some(&Lines { start, end }))
+    }
+
+    #[test]
+    fn an_attribute_counts_before_the_folder() {
+        let text = "#[test]\nfn a() {}\n\nfn helper() {}\n";
+        let why = |start, end| why_test(Path::new("tests/x.rs"), Some(text), Some(&Lines { start, end })).unwrap();
+        assert_eq!(why(1, 2), "marked #[test]");
+        assert_eq!(why(4, 4), "in a tests/ folder");
+        let text = "fn a() {}\n\n#[test]\nfn b() {}\n";
+        let b = why_test(Path::new("src/x.rs"), Some(text), Some(&Lines { start: 2, end: 4 }));
+        assert_eq!(b.as_deref(), Some("marked #[test]"), "a range starting on a blank line");
     }
 
     #[test]

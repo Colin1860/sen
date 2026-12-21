@@ -13,7 +13,7 @@
   import { notes } from './notes.svelte';
   import { crosses, sameCode } from './review';
   import type { Theme } from './themes';
-  import { churnFact, facts, fileName, headline, lineRange, tagOf, testWhy } from './words';
+  import { churnFact, facts, fileName, headline, isTest, lifecycle, lineRange, tagOf, testWhy } from './words';
 
   type Props = {
     report: Report;
@@ -90,7 +90,7 @@
       <h2 class="headline">
         {heading[0]}
         {#if tag}<span class={['tag', 'big', tag.cls]}>{tag.word}</span>{/if}
-        {#if testWhy(p.change)}<span class="tag big test" title={`Test code: ${testWhy(p.change)}`}>Test</span>{/if}
+        {#if testWhy(p.change) && !(lifecycle(p.change) && isTest(p.change))}<span class="tag big test" title={`Test code: ${testWhy(p.change)}`}>Test</span>{/if}
       </h2>
       <p class="sub">{heading[1]}</p>
     </div>

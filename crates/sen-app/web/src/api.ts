@@ -55,6 +55,7 @@ export type Report = {
   /** Commits in base..head. */
   commits: number | null;
   backend: string | null;
+  files: { old_path: string | null; new_path: string | null; status: string }[];
   skipped: { path: string; reason: string }[];
   changes: Change[];
   /** One id per change, same order; read marks are kept by these. */

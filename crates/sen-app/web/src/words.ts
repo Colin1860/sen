@@ -63,6 +63,7 @@ export const KIND_WORD: Record<string, string> = {
 export function name(c: Change): string {
   if (!c.label) {
     const r = mainRegion(c);
+    if (r && lifecycle(c)) return fileName(r.path);
     return r ? `${fileName(r.path)}, outside items` : 'outside items';
   }
   const table = c.kind === 'array_table' && c.label.match(/^(.*)\/(\d+)$/);
@@ -89,10 +90,34 @@ export function lifecycle(c: Change): 'removed' | 'new' | null {
 
 export type Tag = { cls: 'removed' | 'new' | 'moved' | 'imports'; word: string };
 
+// What a new or removed item is called in its tag.
+const KIND_NOUN: Record<string, string> = {
+  function: 'function', method: 'method', impl: 'impl', module: 'module', struct: 'struct', enum: 'enum', union: 'union',
+  trait: 'trait', const: 'constant', constant: 'constant', static: 'static', type: 'type', type_alias: 'type',
+  macro: 'macro', macro_definition: 'macro', class: 'class', section: 'section', heading: 'section', property: 'key',
+  array_table: 'entry',
+};
+
+/** Whether the item is itself a test, not just a helper among tests. */
+export function isTest(c: Change): boolean {
+  const why = testWhy(c);
+  if (!why || (c.kind !== 'function' && c.kind !== 'method')) return false;
+  if (why.startsWith('marked ')) return !why.includes('cfg(test)') && !why.includes('bench');
+  return /^test/i.test(c.label ?? '');
+}
+
+/** What a new or removed change is: a whole file, a test, a function... Lines outside items
+ *  are missing on one side only when the file is. */
+function noun(c: Change): string {
+  if (!c.label) return 'file';
+  if (isTest(c)) return 'test';
+  return (c.kind && KIND_NOUN[c.kind]) || 'item';
+}
+
 /** The tag next to a change's name: what sen recognised about it, at a glance. */
 export function tagOf(c: Change): Tag | null {
   const life = lifecycle(c);
-  if (life) return { cls: life, word: life === 'removed' ? 'Removed' : 'New' };
+  if (life) return { cls: life, word: `${life === 'removed' ? 'Removed' : 'New'} ${noun(c)}` };
   if (c.verdict.kind === 'MovedEdited') return { cls: 'moved', word: 'Moved and changed' };
   if (c.verdict.kind === 'Unexplained' && importsOnly(c)) return { cls: 'imports', word: 'Only imports' };
   return null;
@@ -124,6 +149,11 @@ function place(c: Change): string {
       const n = changedCount(c.before) + changedCount(c.after);
       const file = fileName(mainRegion(c)?.path ?? '');
       if (importsOnly(c)) return file;
+      if (!c.label && lifecycle(c)) {
+        // The name is the file's; the lines are only those no item covers.
+        const dir = (mainRegion(c)?.path ?? '').split('/').slice(0, -1).join('/');
+        return `${dir ? `in ${dir}, ` : ''}${n} lines outside items`;
+      }
       if (!c.after.some((r) => r.changed.length)) return file;
       if (!c.before.some((r) => r.changed.length)) return `${file}, ${n} lines`;
       return `${file}, ${n} lines`;

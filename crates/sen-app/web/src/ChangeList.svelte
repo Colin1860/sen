@@ -4,7 +4,7 @@
   import FileTreeBox from './FileTreeBox.svelte';
   import { follow } from './effects.svelte';
   import { GROUPS } from './review';
-  import { fileName, groupOf, groupTitles, lifecycle, name, tagOf, subtitle, testWhy, type Group } from './words';
+  import { fileName, groupOf, groupTitles, isTest, lifecycle, name, tagOf, subtitle, testWhy, type Group } from './words';
 
   type Props = {
     report: Report;
@@ -21,9 +21,17 @@
   let { report, ordered, selected, read, onselect, onpeek, peek }: Props = $props();
 
   const inGroup = (g: Group) => ordered.filter(([c]) => groupOf(c) === g);
-  /** Items the change takes away or adds, counted. */
-  const removed = $derived(report.changes.filter((c) => lifecycle(c) === 'removed').length);
-  const added = $derived(report.changes.filter((c) => lifecycle(c) === 'new').length);
+  /** Files and items the review takes away or adds, counted apart. */
+  const tally = $derived.by(() => {
+    const items = (life: 'removed' | 'new') => report.changes.filter((c) => c.label && lifecycle(c) === life).length;
+    const say = (n: number, word: string, what: string) => `${n} ${word} ${what}${n === 1 ? '' : 's'}`;
+    return [
+      { cls: 'removed', n: report.files.filter((f) => !f.new_path).length, what: 'file' },
+      { cls: 'removed', n: items('removed'), what: 'item' },
+      { cls: 'new', n: report.files.filter((f) => !f.old_path).length, what: 'file' },
+      { cls: 'new', n: items('new'), what: 'item' },
+    ].filter((t) => t.n).map((t) => ({ cls: t.cls, text: say(t.n, t.cls, t.what) }));
+  });
 
   // Keep the selected change in sight when it changes from elsewhere (j / k, marking as
   // read). Not after a click in here: the list must not jump under the pointer.
@@ -48,10 +56,9 @@
 <aside bind:this={aside}>
   <FileTreeBox {report} {ordered} {selected} onselect={choose} {onpeek} {peek} />
   <EffectsPanel {report} onselect={choose} />
-  {#if removed || added}
+  {#if tally.length}
     <p class="tally">
-      {#if removed}<span class="tag removed">{removed} removed</span>{/if}
-      {#if added}<span class="tag new">{added} new</span>{/if}
+      {#each tally as t (t.text)}<span class={['tag', t.cls]}>{t.text}</span>{/each}
     </p>
   {/if}
   {#each GROUPS as g}
@@ -66,7 +73,7 @@
           <span class={['code', { gone: lifecycle(c) === 'removed' }]}>{name(c)}</span>
           <small>
             {#if lifecycle(c)}<span class={['tag', tagOf(c)?.cls]}>{tagOf(c)?.word}</span>{/if}
-            {#if testWhy(c)}<span class="tag test" title={`Test code: ${testWhy(c)}`}>Test</span>{/if}
+            {#if testWhy(c) && !(lifecycle(c) && isTest(c))}<span class="tag test" title={`Test code: ${testWhy(c)}`}>Test</span>{/if}
             {subtitle(c)}
           </small>
           {#if read.has(i)}<span class="tick" aria-label="read">✓</span>{/if}
@@ -98,7 +105,8 @@
   }
   h2.first { border-top-color: var(--action); color: var(--action); }
   .count { font-size: 12px; font-weight: 400; color: var(--sub); white-space: nowrap; }
-  .tally { margin: 0 0 12px 12px; }
+  .tally { margin: 0 0 12px 12px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .tally .tag { margin: 0; }
   .item {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; min-height: 48px; text-align: left;
     background: transparent; border: 0; border-radius: 10px; padding: 6px 12px; color: var(--ink);
