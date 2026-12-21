@@ -436,7 +436,11 @@ fn precompiled(name: &str) -> Option<Class> {
         return e(Effect::Alloc { what: "format!".into() });
     }
     // std's own lock and unlock below `Mutex<T>::lock`: reached only through it.
-    if name.starts_with("<std::sys::") && (name.ends_with(">::unlock") || name.contains("unlock_contended")) {
+    // On Linux, unlocking wakes waiters through a futex.
+    let wakes = name.ends_with(">::wake") || name.ends_with(">::wake_writer_or_readers") || name.contains("futex_wake");
+    if (name.starts_with("<std::sys::") || name.starts_with("std::sys::"))
+        && (name.ends_with(">::unlock") || name.contains("unlock_contended") || wakes)
+    {
         return Some(Class::Clean);
     }
     if (name.starts_with("<std::sys::sync::") || name.starts_with("<std::sys::pal::unix::sync::"))
@@ -523,6 +527,7 @@ mod tests {
         let Class::Effects(u) = class("core::fmt::write") else { panic!() };
         assert!(matches!(&u[0], Effect::Unknown { .. }));
         assert_eq!(class("<std::sys::pal::unix::sync::mutex::Mutex>::unlock"), Class::Clean);
+        assert_eq!(class("<std::sys::sync::mutex::futex::Mutex>::wake"), Class::Clean, "Linux unlock");
     }
 
     #[test]

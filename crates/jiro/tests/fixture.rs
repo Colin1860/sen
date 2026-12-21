@@ -22,11 +22,16 @@ fn built() -> &'static Built {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture");
         let out = std::env::temp_dir().join(format!("jiro-fixture-{}", std::process::id()));
         let ll = out.join("fx.ll");
-        let status = Command::new(env!("CARGO"))
-            .args(["rustc", "--quiet", "--release", "--lib", "--offline", "--manifest-path"])
+        let mut cmd = Command::new(env!("CARGO"));
+        cmd.args(["rustc", "--quiet", "--release", "--lib", "--offline", "--manifest-path"])
             .arg(dir.join("Cargo.toml"))
             .arg("--target-dir")
-            .arg(out.join("target"))
+            .arg(out.join("target"));
+        // Another target's output, to check it on this machine: only IR is made, no linking.
+        if let Ok(t) = std::env::var("JIRO_FIXTURE_TARGET") {
+            cmd.args(["--target", &t]);
+        }
+        let status = cmd
             .arg("--")
             .arg(format!("--emit=llvm-ir={}", ll.display()))
             .args(["-C", "codegen-units=1", "-C", "debuginfo=line-tables-only"])
