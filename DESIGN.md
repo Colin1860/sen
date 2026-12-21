@@ -385,6 +385,8 @@ Verified: `x[i]`, `unwrap()` and integer division keep a visible panic call. A b
 - `held`: per compiled function, from each lock taken, follow the normal control flow until a guard of the same protected type is dropped. Whatever can happen on the way happens under the lock. Reaching `ret` first means "the guard can leave the function still held". Pairs of locks give the order. A pair taken both ways is a possible deadlock. Locks are told apart by protected type only.
 - An item's effects are those of every function declared inside its lines in its file, closures included.
 
+**Header (review page).** For a range: repository, the checkout's branch and the range as given ("sguaba · main · HEAD~10..HEAD"), then both commits and how many commits lie between them (merged branches included). For an MR: its title, then repository, source and target branch, author, the commits and a link to GitLab.
+
 **File tree (review page).** A foldable "Files" box at the top of the sidebar shows the whole repository at the head version, plus files the MR deletes. Changed files carry a dot and their number of changes; folders holding changes carry a ring and start open, the rest start folded. The file of the change on screen is highlighted, and its folders open as you move through the changes. Clicking a changed file jumps to its first change in reading order; any other file opens in the file browser.
 
 **In the review.** Effects are written on the code, as a reader would say them: at the end of each line that does something ("takes Mutex<u64>", "New: writes to stdout or stderr while holding Mutex<HashMap<u32, String>>"), in the before pane for what is gone and in the after pane for what is new. A bar beside the line numbers marks each critical section, from the line that takes the lock to the line that releases it, in the accent colour when its contents changed. Hovering shows the chain of calls. Below the code, "What it does" repeats what changed and lists "Changes to critical sections"; what stayed the same is folded away. The sidebar's "Effects" box shows possible deadlocks new in this MR, then each change once, with what it now does, no longer does, and how its critical sections changed. Type paths are shortened (`HashMap<u32, String>`), with the full path on hover. Lock poisoning is shown with its lock, not on its own.
@@ -608,6 +610,8 @@ If the sandbox cannot be started from outside, either run `sen` inside it and fo
 After milestone 4, use it on 5-10 real MRs and let the misses set the order of the rest.
 
 ### Later, unordered
+
+- **Commit by commit:** step through the MR one commit at a time, each with the same grouping, tags and read marks, next to the whole-MR view. Asked for on 2026-12-21; not started.
 
 - **Repeated edits:** show "same edit, 40 places" once and list the places that differ. Cheap after milestone 2 and probably the first to pull forward.
 - **GitLab threads, read-only,** next to the code, marked if that code changed since the comment.

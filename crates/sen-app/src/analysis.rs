@@ -17,6 +17,12 @@ pub struct Report {
     pub mr: Option<sen_gitlab::MergeRequest>,
     pub base: Oid,
     pub head: Oid,
+    /// The repository's folder name.
+    pub repo: String,
+    /// The branch the checkout is on, if any.
+    pub branch: Option<String>,
+    /// Commits in `base..head`.
+    pub commits: Option<usize>,
     pub backend: Option<String>,
     pub files: Vec<FileInfo>,
     /// Files that cannot be shown as text, so none of their lines are accounted for.
@@ -57,7 +63,11 @@ pub fn analyze(
     };
     let changes = sen_core::account(&pairs, &claims, grouping);
     let change_ids = change_ids(&pairs, &changes);
+    let repo_name = repo.root().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(Report {
+        repo: repo_name,
+        branch: repo.current_branch().ok().flatten(),
+        commits: repo.commits_between(&base, &head).ok(),
         title,
         mr,
         files: raw.iter().map(file_info).collect(),

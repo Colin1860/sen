@@ -286,6 +286,22 @@ impl Repo {
         Ok(Some(String::from_utf8(out.stdout)?.trim_end().to_owned()))
     }
 
+    /// The branch the checkout is on; `None` when HEAD is detached.
+    pub fn current_branch(&self) -> Result<Option<String>> {
+        let out = self.command(&["symbolic-ref", "--quiet", "--short", "HEAD"]).output().wrap_err("running git")?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        Ok(Some(String::from_utf8(out.stdout)?.trim_end().to_owned()))
+    }
+
+    /// How many commits `head` has that `base` does not, merges included.
+    pub fn commits_between(&self, base: &Oid, head: &Oid) -> Result<usize> {
+        let range = format!("{base}..{head}");
+        let out = self.git(&["rev-list", "--count", "--end-of-options", &range])?;
+        Ok(String::from_utf8(out)?.trim().parse()?)
+    }
+
     /// Tracked files whose content in the checkout (staged or not) differs from HEAD.
     /// Only reads: with GIT_OPTIONAL_LOCKS=0 git does not refresh the index.
     pub fn uncommitted(&self) -> Result<Vec<PathBuf>> {

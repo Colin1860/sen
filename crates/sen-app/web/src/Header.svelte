@@ -24,19 +24,29 @@
   const back = $derived<View>({ kind: 'review', change: p.selected });
 </script>
 
+{#snippet shas(base: string, head: string, commits: number | null)}
+  <code title={base}>{base.slice(0, 10)}</code> → <code title={head}>{head.slice(0, 10)}</code>{#if commits !== null}, {commits}
+    commit{commits === 1 ? '' : 's'}{/if}
+{/snippet}
+
 <header class="sky">
   <div class="art" aria-hidden="true">{@html p.theme.art.header}</div>
   <div class="title">
-    <h1>{home || !p.report ? 'Chihiro' : p.report.title}</h1>
     {#if home || !p.report}
+      <h1>Chihiro</h1>
       <p>Your reviews</p>
     {:else if p.report.mr}
+      <h1>{p.report.title}</h1>
       <p>
-        by {p.report.mr.author} · <code>{p.report.mr.source_branch}</code> into <code>{p.report.mr.target_branch}</code> ·
+        {p.report.repo} · <code>{p.report.mr.source_branch}</code> into <code>{p.report.mr.target_branch}</code> · by
+        {p.report.mr.author} · {@render shas(p.report.base, p.report.head, p.report.commits)} ·
         <a href={p.report.mr.web_url} target="_blank" rel="noreferrer noopener">GitLab</a>
       </p>
     {:else}
-      <p>{p.report.base.slice(0, 10)} to {p.report.head.slice(0, 10)}</p>
+      <h1>
+        {p.report.repo}{#if p.report.branch}<span class="sep">·</span><code>{p.report.branch}</code>{/if}<span class="sep">·</span>{p.report.title}
+      </h1>
+      <p>{@render shas(p.report.base, p.report.head, p.report.commits)}</p>
     {/if}
   </div>
   {#if !home && total > 0}
@@ -74,6 +84,8 @@
   .title p { margin: 2px 0 0; font-size: 14px; color: var(--hs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title a { color: inherit; }
   .title code { font-size: 12.5px; }
+  h1 code { font-size: 16px; font-weight: 700; }
+  .sep { margin: 0 8px; opacity: 0.6; font-weight: 400; }
   .bar { flex: none; width: 200px; height: 10px; border-radius: 5px; background: var(--paper); overflow: hidden; }
   .bar div { height: 100%; background: #ffc44d; }
   .progress { font-weight: 700; white-space: nowrap; color: var(--ht); margin: 0 8px; }

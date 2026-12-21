@@ -48,6 +48,12 @@ export type Report = {
   mr: MergeRequest | null;
   base: string;
   head: string;
+  /** The repository's folder name. */
+  repo: string;
+  /** The branch the checkout is on, if any. */
+  branch: string | null;
+  /** Commits in base..head. */
+  commits: number | null;
   backend: string | null;
   skipped: { path: string; reason: string }[];
   changes: Change[];
