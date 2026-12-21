@@ -297,7 +297,7 @@
   <p class="message">Nothing changed between these commits.</p>
 {:else}
   <div class="layout">
-    <ChangeList {report} {ordered} selected={finished ? null : selected} {read} onselect={select} />
+    <ChangeList {report} {ordered} selected={finished ? null : selected} {read} onselect={select} onbrowse={(rev, path) => browse(rev, path)} />
     {#if finished}
       <main>
         <section class="closing">
