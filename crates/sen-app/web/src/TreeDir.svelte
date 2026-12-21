@@ -13,8 +13,10 @@
     counts?: Map<string, number>;
     /** Folders that hold changed files, marked so they show while folded. */
     marked?: Set<string>;
+    /** Changed files whose changes are all test code. */
+    tests?: Set<string>;
   };
-  let { node, open, current, changed, ontoggle, onopen, counts, marked }: Props = $props();
+  let { node, open, current, changed, ontoggle, onopen, counts, marked, tests }: Props = $props();
   const base = (p: string) => p.slice(p.lastIndexOf('/') + 1);
 </script>
 
@@ -26,7 +28,7 @@
         {#if marked?.has(d.path)}<span class="ring" aria-label="holds changes"></span>{/if}
       </button>
       {#if open.has(d.path)}
-        <Self node={d} {open} {current} {changed} {ontoggle} {onopen} {counts} {marked} />
+        <Self node={d} {open} {current} {changed} {ontoggle} {onopen} {counts} {marked} {tests} />
       {/if}
     </li>
   {/each}
@@ -34,6 +36,7 @@
     <li>
       <button class={['file', { on: f === current }]} aria-current={f === current} onclick={() => onopen(f)}>
         <span class="name">{base(f)}</span>{#if changed.has(f)}<span class="dot" aria-label="changed in this review"></span>{/if}
+        {#if tests?.has(f)}<span class="tag test">Test</span>{/if}
         {#if counts?.get(f)}<span class="count">{counts.get(f)}</span>{/if}
       </button>
     </li>
@@ -54,5 +57,6 @@
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--action); flex: none; }
   .ring { width: 5px; height: 5px; border-radius: 50%; border: 1.5px solid var(--action); flex: none; }
   .name { overflow: hidden; text-overflow: ellipsis; }
+  .tag.test { font-family: var(--font-ui); font-size: 10px; line-height: 15px; padding: 0 6px; margin: 0; flex: none; }
   .count { margin-left: auto; font-family: var(--font-ui); font-size: 11px; color: var(--sub); }
 </style>

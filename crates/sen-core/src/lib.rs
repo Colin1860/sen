@@ -5,6 +5,7 @@ pub mod check;
 pub mod linediff;
 pub mod model;
 pub mod nav;
+pub mod testcode;
 
 pub use account::account;
 pub use model::*;

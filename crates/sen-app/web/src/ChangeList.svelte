@@ -4,7 +4,7 @@
   import FileTreeBox from './FileTreeBox.svelte';
   import { follow } from './effects.svelte';
   import { GROUPS } from './review';
-  import { fileName, groupOf, groupTitles, lifecycle, name, tagOf, subtitle, type Group } from './words';
+  import { fileName, groupOf, groupTitles, lifecycle, name, tagOf, subtitle, testWhy, type Group } from './words';
 
   type Props = {
     report: Report;
@@ -42,6 +42,7 @@
           <span class={['code', { gone: lifecycle(c) === 'removed' }]}>{name(c)}</span>
           <small>
             {#if lifecycle(c)}<span class={['tag', tagOf(c)?.cls]}>{tagOf(c)?.word}</span>{/if}
+            {#if testWhy(c)}<span class="tag test" title={`Test code: ${testWhy(c)}`}>Test</span>{/if}
             {subtitle(c)}
           </small>
           {#if read.has(i)}<span class="tick" aria-label="read">✓</span>{/if}

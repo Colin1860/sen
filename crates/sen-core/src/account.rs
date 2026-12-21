@@ -141,8 +141,24 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
     }
     let mut changes: Vec<Change> = drafts.into_iter().map(Draft::into_change).collect();
     add_hints(&index, &mut changes);
+    mark_tests(&index, &mut changes);
     sort(&mut changes);
     changes
+}
+
+/// Marks changes to test code, judged on the newer side when there is one.
+fn mark_tests(index: &Index, changes: &mut [Change]) {
+    for c in changes.iter_mut() {
+        let (side, region) = match (c.after.first(), c.before.first()) {
+            (Some(r), _) => (Side::After, r),
+            (None, Some(r)) => (Side::Before, r),
+            (None, None) => continue,
+        };
+        let text = index.file_text(side, &region.path);
+        if let Some(why) = crate::testcode::why_test(&region.path, text, Some(&region.item)) {
+            c.hints.push(crate::model::Hint::Test { why });
+        }
+    }
 }
 
 /// A file's `use` items: first and last line and text. `None` if not Rust or not parsed.

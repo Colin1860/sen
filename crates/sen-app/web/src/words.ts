@@ -213,8 +213,15 @@ export function facts(c: Change): Fact[] {
       for (const u of h.added) out.push({ head: 'Added', text: u });
       for (const u of h.removed) out.push({ head: 'Removed', text: u });
     }
+    if (h.kind === 'Test') out.push({ head: 'Test code', text: `${h.why[0].toUpperCase()}${h.why.slice(1)}.` });
   }
   return out;
+}
+
+/** Why a change is test code, or null when it is not. */
+export function testWhy(c: Change): string | null {
+  for (const h of c.hints) if (h.kind === 'Test') return h.why;
+  return null;
 }
 
 const importsOnly = (c: Change) => c.hints.some((h) => h.kind === 'ImportsOnly');

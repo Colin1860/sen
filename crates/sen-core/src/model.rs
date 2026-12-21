@@ -99,6 +99,8 @@ pub enum Hint {
     /// Code that moved and changed on the way: the lines that differ between its two copies,
     /// by file line. The rest only moved.
     EditedInMove { before: Vec<Lines>, after: Vec<Lines> },
+    /// The item is test code: why, in a few words ("marked #[test]", "a test file").
+    Test { why: String },
 }
 
 /// One side of a change: the whole item to show, and the changed lines in it.

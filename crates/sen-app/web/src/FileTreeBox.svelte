@@ -5,6 +5,7 @@
 
 <script lang="ts">
   import { fileList, type Change, type Report, type Rev } from './api';
+  import { testWhy } from './words';
   import { tree } from './nav';
   import TreeDir from './TreeDir.svelte';
 
@@ -44,6 +45,12 @@
     return m;
   });
   const changed = $derived(new Set(byFile.keys()));
+  /** Changed files where every change is test code. */
+  const tests = $derived.by(() => {
+    const all = new Map<string, boolean>();
+    for (const [c] of p.ordered) for (const f of pathsOf(c)) all.set(f, (all.get(f) ?? true) && testWhy(c) !== null);
+    return new Set([...all].filter(([, t]) => t).map(([f]) => f));
+  });
   const counts = $derived(new Map([...byFile].map(([f, e]) => [f, e.count])));
   // Files the MR deletes are not in the head list; keep them in the tree.
   const root = $derived(tree([...new Set([...files, ...changed])]));
@@ -93,7 +100,7 @@
   </button>
   {#if box.open}
     <nav class="tree" aria-label="Files of this review">
-      <TreeDir node={root} {open} {current} {changed} ontoggle={toggle} onopen={choose} {counts} {marked} />
+      <TreeDir node={root} {open} {current} {changed} ontoggle={toggle} onopen={choose} {counts} {marked} {tests} />
     </nav>
   {/if}
 </section>

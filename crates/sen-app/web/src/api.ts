@@ -33,7 +33,8 @@ export type Change = {
 export type Hint =
   | { kind: 'ImportsOnly'; removed: string[]; added: string[] }
   /** Lines that differ between the two copies of code that moved and changed. */
-  | { kind: 'EditedInMove'; before: Lines[]; after: Lines[] };
+  | { kind: 'EditedInMove'; before: Lines[]; after: Lines[] }
+  | { kind: 'Test'; why: string };
 export type MergeRequest = {
   iid: number;
   title: string;
