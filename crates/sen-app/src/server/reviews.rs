@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,7 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/reviews", get(list))
         .route("/reviews/{id}/open", post(open))
         .route("/reviews/{id}/archive", post(archive))
+        .route("/reviews/{id}", delete(remove))
         .route("/reviews/{id}/fresh", get(fresh))
 }
 
@@ -107,6 +108,18 @@ async fn archive(
     Json(req): Json<ArchiveRequest>,
 ) -> ApiResult<StatusCode> {
     blocking(move || Ok(app.store()?.set_archived(id, req.archived)?)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes an archived review, with its marks and notes. Not the one open now.
+async fn remove(State(app): State<Arc<App>>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    if app.current().ok().and_then(|c| c.review) == Some(id) {
+        return Err(ApiError::bad("this review is open now; open another or go back to the dashboard first"));
+    }
+    let deleted = blocking(move || Ok(app.store()?.delete_review(id)?)).await?;
+    if !deleted {
+        return Err(ApiError::bad("only archived reviews can be deleted"));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -357,6 +357,12 @@ impl Store {
         self.conn.execute("UPDATE reviews SET archived = ?2 WHERE id = ?1", params![review, archived])?;
         Ok(())
     }
+
+    /// Deletes an archived review with its marks and notes. False when there is no such
+    /// review or it is not archived: only archived reviews can be deleted.
+    pub fn delete_review(&self, review: i64) -> Result<bool> {
+        Ok(self.conn.execute("DELETE FROM reviews WHERE id = ?1 AND archived = 1", params![review])? == 1)
+    }
 }
 
 const REVIEW_COLUMNS: &str = "id, key, kind, title, repo, url, base, head, total, read, first_opened, \
@@ -516,5 +522,20 @@ mod tests {
         assert_eq!(keys, [(b, false), (a, true)]);
         s.open_review(&opened("a", "h", 1)).unwrap();
         assert!(!s.review(a).unwrap().unwrap().archived, "opening again takes it out of the archive");
+    }
+
+    #[test]
+    fn only_archived_reviews_are_deleted_with_their_marks_and_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("sen.db")).unwrap();
+        let a = s.open_review(&opened("a", "h", 1)).unwrap();
+        s.set_mark(a, "c1", true).unwrap();
+        assert!(!s.delete_review(a).unwrap(), "not archived");
+        s.set_archived(a, true).unwrap();
+        assert!(s.delete_review(a).unwrap());
+        assert!(s.review(a).unwrap().is_none());
+        let left: i64 = s.conn.query_row("SELECT count(*) FROM marks", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0, "marks go with the review");
+        assert!(!s.delete_review(a).unwrap(), "already gone");
     }
 }

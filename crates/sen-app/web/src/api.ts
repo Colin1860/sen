@@ -143,6 +143,7 @@ export const reviews = () => readJson<ReviewList>('reviews');
 /** Opens a past review at its latest version. */
 export const openReview = (id: number) => act('POST', `reviews/${id}/open`);
 export const archiveReview = (id: number, archived: boolean) => act('POST', `reviews/${id}/archive`, { archived });
+export const deleteReview = (id: number) => act('DELETE', `reviews/${id}`);
 
 /** Whether a review has new commits; asks GitLab for an MR. An error message on failure. */
 export async function fresh(id: number): Promise<{ head: string; changed: boolean } | string> {

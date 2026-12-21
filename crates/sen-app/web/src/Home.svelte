@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { archiveReview, fresh, reviews as loadReviews, type ReviewItem, type ReviewList } from './api';
+  import { archiveReview, deleteReview, fresh, reviews as loadReviews, type ReviewItem, type ReviewList } from './api';
 
   type Props = {
     /** Opens a review; resolves to an error message, or null once it is open. */
@@ -42,6 +42,15 @@
           ? `New commits: now at ${f.head.slice(0, 8)}. Open to see what changed.`
           : 'No new commits.';
     freshness = { ...freshness, [r.id]: text };
+  }
+
+  // Deleting asks once more, on the card itself.
+  let confirming = $state<number | null>(null);
+  async function remove(r: ReviewItem) {
+    confirming = null;
+    const err = await deleteReview(r.id);
+    if (err) error = err;
+    else refresh();
   }
 
   async function archive(r: ReviewItem, value: boolean) {
@@ -91,6 +100,17 @@
       </button>
       <button class="btn-link" onclick={() => check(r)}>Check for new commits</button>
       <button class="btn-link" onclick={() => archive(r, !r.archived)}>{r.archived ? 'Unarchive' : 'Archive'}</button>
+      {#if r.archived && list?.current !== r.id}
+        {#if confirming === r.id}
+          <p class="confirm">
+            Delete for good, with its read marks{r.open_notes ? ` and ${r.open_notes} open ${r.open_notes === 1 ? 'note' : 'notes'}` : ' and notes'}?
+          </p>
+          <button class="btn-action small" onclick={() => remove(r)}>Delete</button>
+          <button class="btn-link" onclick={() => (confirming = null)}>Keep it</button>
+        {:else}
+          <button class="btn-link" onclick={() => (confirming = r.id)}>Delete…</button>
+        {/if}
+      {/if}
     </div>
   </li>
 {/snippet}
@@ -149,6 +169,7 @@
   .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; flex: none; }
   .toggle { margin: 16px 0 8px; }
   .archived { opacity: 0.8; }
+  .confirm { margin: 6px 0 2px; font-size: 13px; color: var(--ink); max-width: 220px; }
   .note { margin: 8px 0 0; font-size: 13px; color: var(--sub); }
   .note.error { color: var(--action); white-space: pre-wrap; }
   .empty { background: var(--paper); border-radius: 14px; padding: 20px; }
