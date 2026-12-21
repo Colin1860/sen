@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/OWNER/sen/actions/workflows/ci.yml"><img src="https://github.com/OWNER/sen/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Colin1860/sen/actions/workflows/ci.yml"><img src="https://github.com/Colin1860/sen/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="License: MIT OR Apache-2.0">
   <img src="https://img.shields.io/badge/rust-1.97-orange" alt="Rust 1.97">
 </p>
@@ -34,7 +34,7 @@ Most of a big diff is noise: functions moved to another file, renames, reformatt
 You need Rust 1.97 (`rustup` picks it up from `rust-toolchain.toml`), Node.js 22 with npm (for the web page, built by `cargo`), and git.
 
 ```sh
-git clone https://github.com/OWNER/sen && cd sen
+git clone https://github.com/Colin1860/sen && cd sen
 cargo install --path crates/sen-app     # installs `sen`
 
 # A small demo repository with a made-up merge request:
