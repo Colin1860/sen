@@ -35,7 +35,7 @@ Not goals for now: posting to GitLab, sharing notes, finding bugs.
 | Susu | a small helper with a leaf hat in the UI | brings moved code from its old place to its new one |
 | `jiro` | the crate for effects and assembly | the engineer who checks every rivet |
 
-Visual reference: https://claude.ai/artifact/7XqRjeJU6BV59xFUw5yj7y (private to Colin, so export the screens into the repo for Claude Code to see them).
+Visual reference: the mockup screens in [docs/mockups](docs/mockups).
 
 The page "Theme picker" in the mockup is the one to follow. The other two pages are earlier versions.
 
