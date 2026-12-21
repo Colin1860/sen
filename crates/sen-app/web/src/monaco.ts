@@ -30,6 +30,9 @@ export function setMonacoTheme(tokens: Record<string, string>) {
     colors: {
       'editor.background': tokens.paper,
       'editor.foreground': tokens.ink,
+      'editor.selectionBackground': '#A6CEF7',
+      // Also while a button outside the code has the focus.
+      'editor.inactiveSelectionBackground': '#C3DDF6',
       'editorLineNumber.foreground': tokens.ln,
       'editorLineNumber.activeForeground': tokens.ink,
     },

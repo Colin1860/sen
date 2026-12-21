@@ -55,6 +55,8 @@
       fontSize: 13.5,
       lineHeight: 24,
       renderLineHighlight: 'none',
+      // Rounded corners are filled with the paper colour, which shows on changed lines.
+      roundedSelection: false,
       folding: false,
       contextmenu: false,
       automaticLayout: true,
@@ -180,6 +182,9 @@
 <style>
   .pane { width: 100%; min-height: 48px; }
   .pane.fill { height: 100%; }
+  /* Monaco paints line highlights over the selection; ours are opaque and would hide it. */
+  .pane :global(.view-overlays) { isolation: isolate; }
+  .pane :global(.view-overlays .cslr) { z-index: 1; }
   :global(.hl-target) { background: var(--hover); box-shadow: inset 3px 0 0 var(--action); }
   :global(.hl-removed) { background: var(--del); }
   :global(.hl-added) { background: var(--add); }
