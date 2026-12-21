@@ -24,6 +24,9 @@ pub struct Held {
     pub line: u32,
     /// False when a guard can leave the function still held.
     pub released: bool,
+    /// Where it is released, on the paths that release it: the critical section runs
+    /// from `line` to the last of these.
+    pub until: Vec<u32>,
     /// What can happen while it is held.
     pub under: Vec<Site>,
 }
@@ -230,6 +233,7 @@ impl Ctx<'_> {
             let ty = lock_type(&lock).map(str::to_owned);
             let mut under: BTreeMap<(Effect, u32), Vec<String>> = BTreeMap::new();
             let mut released = true;
+            let mut until = BTreeSet::new();
             // Walk forward from just after the acquisition.
             let mut visited: HashSet<usize> = HashSet::new();
             let mut stack: Vec<(usize, usize)> = vec![(bi, ii + 1)];
@@ -238,6 +242,7 @@ impl Ctx<'_> {
                 let mut stopped = false;
                 for (k, f) in facts[b].iter().enumerate().skip(from) {
                     if f.releases.is_some() && (ty.is_none() || f.releases == ty) {
+                        until.insert(f.line);
                         stopped = true;
                         break;
                     }
@@ -279,6 +284,7 @@ impl Ctx<'_> {
                 lock,
                 line,
                 released,
+                until: until.into_iter().filter(|l| *l != 0).collect(),
                 under: under.into_iter().map(|((effect, line), via)| Site { effect, line, via }).collect(),
             });
         }

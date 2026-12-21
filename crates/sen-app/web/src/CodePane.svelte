@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { languageOf, monaco } from './monaco';
   import type { Lines } from './api';
+  import type { LineNote, Section } from './effectNotes';
 
   type Props = {
     path: string;
@@ -26,8 +27,12 @@
     onnote?: () => void;
     /** Go to the definition of the name at this file line (F12, or Cmd/Ctrl-click). */
     ondefinition?: (line: number, name: string) => void;
+    /** What lines do (effects), written at their end. */
+    effectNotes?: LineNote[];
+    /** Critical sections, drawn as a bar beside the lines. */
+    sections?: Section[];
   };
-  let { path, text, firstLine, highlights, tone, fill = false, target, edits = [], editTone = 'added', noted = [], onselect, onnote, ondefinition }: Props = $props();
+  let { path, text, firstLine, highlights, tone, fill = false, target, edits = [], editTone = 'added', noted = [], onselect, onnote, ondefinition, effectNotes = [], sections = [] }: Props = $props();
 
   let host: HTMLDivElement;
   let editor: monaco.editor.IStandaloneCodeEditor | undefined;
@@ -99,7 +104,7 @@
       }
       return out;
     });
-    const marks = plain.map((l) => ({
+    const marks: monaco.editor.IModelDeltaDecoration[] = plain.map((l) => ({
       range: new monaco.Range(l.start - firstLine + 1, 1, l.end - firstLine + 1, 1),
       options: { isWholeLine: true, className: `hl-${tone}` },
     }));
@@ -123,7 +128,36 @@
       if (l.end < firstLine) continue;
       marks.push({
         range: new monaco.Range(Math.max(1, l.start - firstLine + 1), 1, l.end - firstLine + 1, 1),
-        options: { isWholeLine: true, glyphMarginClassName: 'note-glyph', glyphMarginHoverMessage: { value: 'Your note' } } as never,
+        options: { isWholeLine: true, glyphMarginClassName: 'note-glyph', glyphMarginHoverMessage: { value: 'Your note' } },
+      });
+    }
+    const shown = (line: number) => line >= firstLine && line - firstLine + 1 <= editor!.getModel()!.getLineCount();
+    for (const c of sections) {
+      const start = Math.max(c.start, firstLine);
+      if (!shown(start)) continue;
+      const end = Math.min(c.end, firstLine + editor.getModel()!.getLineCount() - 1);
+      marks.push({
+        range: new monaco.Range(start - firstLine + 1, 1, end - firstLine + 1, 1),
+        options: { isWholeLine: true, linesDecorationsClassName: c.changed ? 'fx-critical changed' : 'fx-critical' },
+      });
+      marks.push({
+        range: new monaco.Range(start - firstLine + 1, 1, start - firstLine + 1, 1),
+        options: { isWholeLine: true, hoverMessage: { value: c.hover } },
+      });
+    }
+    const byLine = new Map<number, LineNote[]>();
+    for (const n of effectNotes) if (shown(n.line)) byLine.set(n.line, [...(byLine.get(n.line) ?? []), n]);
+    for (const [line, ns] of byLine) {
+      const l = line - firstLine + 1;
+      const col = editor.getModel()!.getLineMaxColumn(l);
+      const status = ns.some((n) => n.status === 'new') ? 'new' : ns.some((n) => n.status === 'gone') ? 'gone' : 'kept';
+      marks.push({
+        // Injected text needs a range with content: Monaco drops it on an empty one here.
+        range: new monaco.Range(l, 1, l, col),
+        options: {
+          after: { content: `   ${ns.map((n) => n.text).join(' · ')}`, inlineClassName: `fx-note ${status}` },
+          hoverMessage: ns.map((n) => ({ value: `${n.text}. ${n.hover}` })),
+        },
       });
     }
     decorations!.set(marks);
@@ -143,5 +177,10 @@
   :global(.hl-moved) { background: var(--same); }
   :global(.hl-edit-removed) { background: var(--del); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--ink) 45%, transparent); }
   :global(.hl-edit-added) { background: var(--add); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--ink) 45%, transparent); }
+  :global(.fx-note) { color: var(--sub); font-style: italic; font-size: 12px; }
+  :global(.fx-note.new) { color: var(--action); font-weight: 600; }
+  :global(.fx-note.gone) { color: var(--sub); text-decoration: line-through; }
+  :global(.fx-critical) { border-left: 3px solid color-mix(in srgb, var(--sub) 55%, transparent); margin-left: 4px; }
+  :global(.fx-critical.changed) { border-left-color: var(--action); }
   :global(.note-glyph) { background: var(--action); width: 4px !important; margin-left: 6px; border-radius: 2px; }
 </style>

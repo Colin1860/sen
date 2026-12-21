@@ -132,12 +132,8 @@ enum StatusOut {
 /// What is new across the whole review.
 #[derive(Serialize, Default)]
 struct Overview {
-    /// Changes with an effect they did not have before, with the new effects.
-    new: Vec<NewIn>,
-    /// Changes that lost an effect.
-    gone: Vec<NewIn>,
-    /// Locks newly holding something they did not before.
-    under_locks: Vec<NewIn>,
+    /// Each change that does something different, once.
+    changes: Vec<Changed>,
     /// Lock pairs taken in both orders after the change, and not before.
     conflicts: Vec<(Order, Order)>,
     /// How many changes had code to compare, and how many had none compiled.
@@ -147,10 +143,24 @@ struct Overview {
     built: Vec<String>,
 }
 
+/// What one change does differently.
 #[derive(Serialize)]
-struct NewIn {
+struct Changed {
     change: String,
-    effects: Vec<Effect>,
+    /// Effects it did not have before.
+    new: Vec<Effect>,
+    /// Effects it no longer has.
+    gone: Vec<Effect>,
+    /// Critical sections whose contents changed, or that are new or gone.
+    critical: Vec<Critical>,
+}
+
+#[derive(Serialize)]
+struct Critical {
+    lock: String,
+    status: Status,
+    added: Vec<Effect>,
+    removed: Vec<Effect>,
 }
 
 async fn status(State(app): State<Arc<App>>) -> ApiResult<Json<StatusOut>> {
@@ -183,16 +193,15 @@ fn overview(cur: &Current, v: &Versions) -> Overview {
             continue;
         }
         let pick = |s: Status| -> Vec<Effect> { e.rows.iter().filter(|r| r.status == s).map(|r| r.effect.clone()).collect() };
-        let (new, gone) = (pick(Status::New), pick(Status::Gone));
-        if !new.is_empty() {
-            o.new.push(NewIn { change: id.clone(), effects: new });
-        }
-        if !gone.is_empty() {
-            o.gone.push(NewIn { change: id.clone(), effects: gone });
-        }
-        let under: Vec<Effect> = e.held.iter().flat_map(|h| h.added.iter().cloned()).collect();
-        if !under.is_empty() {
-            o.under_locks.push(NewIn { change: id.clone(), effects: under });
+        let critical: Vec<Critical> = e
+            .held
+            .iter()
+            .filter(|h| !h.added.is_empty() || !h.removed.is_empty())
+            .map(|h| Critical { lock: h.lock.clone(), status: h.status, added: h.added.clone(), removed: h.removed.clone() })
+            .collect();
+        let changed = Changed { change: id.clone(), new: pick(Status::New), gone: pick(Status::Gone), critical };
+        if !changed.new.is_empty() || !changed.gone.is_empty() || !changed.critical.is_empty() {
+            o.changes.push(changed);
         }
     }
     for (side, b) in [("before", &v.base), ("after", &v.head)] {

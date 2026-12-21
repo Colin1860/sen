@@ -144,6 +144,9 @@ fn nothing_under_a_lock_released_early() {
     assert_eq!(h.len(), 1, "{h:#?}");
     assert!(h[0].released);
     assert!(!kinds(&h[0].under).iter().any(|k| k.starts_with("syscall")), "{:?}", kinds(&h[0].under));
+    let line = |n: u32| built().source.lines().nth(n as usize - 1).unwrap().to_owned();
+    assert!(line(h[0].line).contains("lock()"), "{}", line(h[0].line));
+    assert!(h[0].until.iter().any(|&u| line(u).contains("drop(g)")), "{:?}", h[0].until.iter().map(|&u| line(u)).collect::<Vec<_>>());
 }
 
 #[test]

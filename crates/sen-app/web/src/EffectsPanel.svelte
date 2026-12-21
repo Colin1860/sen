@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { NewIn, Report } from './api';
+  import type { Report } from './api';
   import { fx, start } from './effects.svelte';
-  import { EFFECT_KIND, effectText, shortFn, shortType } from './words';
+  import { criticalChange, doesText, shortFn, shortType } from './words';
 
   type Props = {
     report: Report;
@@ -15,15 +15,7 @@
     const c = p.report.changes[index(id)];
     return c?.label ?? c?.after[0]?.path ?? c?.before[0]?.path ?? id;
   };
-  const sections = $derived(
-    s?.state === 'done'
-      ? ([
-          ['Does something new', s.overview.new],
-          ['More happens under a lock', s.overview.under_locks],
-          ['No longer does', s.overview.gone],
-        ] as [string, NewIn[]][])
-      : [],
-  );
+
 </script>
 
 {#if s && !(s.state === 'idle' && !s.rust)}
@@ -58,23 +50,24 @@
           </p>
         {/each}
       {/if}
-      {#each sections as [title, list]}
-        {#if list.length}
-          <h3>{title}</h3>
-          {#each list as n}
-            <button class="item" onclick={() => index(n.change) >= 0 && p.onselect(index(n.change))}>
-              <span class="code">{label(n.change)}</span>
-              <small>
-                {#each n.effects.slice(0, 4) as e}
-                  <span class="fx-tag {e.kind}">{EFFECT_KIND[e.kind]}</span> {effectText(e)}<br />
-                {/each}
-                {#if n.effects.length > 4}and {n.effects.length - 4} more{/if}
-              </small>
-            </button>
-          {/each}
-        {/if}
-      {/each}
-      {#if !sections.some(([, l]) => l.length) && !s.overview.conflicts.length}
+      {#if s.overview.changes.length}
+        <h3>What changes do differently</h3>
+        {#each s.overview.changes as c}
+          <button class="item" onclick={() => index(c.change) >= 0 && p.onselect(index(c.change))}>
+            <span class="code">{label(c.change)}</span>
+            <small>
+              {#each c.new as e}<span class="line"><b>now</b> {doesText(e)}</span>{/each}
+              {#each c.gone as e}<span class="line"><b>no longer</b> {doesText(e)}</span>{/each}
+              {#each c.critical as k}
+                <span class="line">
+                  <b>{k.status === 'new' ? 'new critical section' : k.status === 'gone' ? 'removed critical section' : 'critical section'}</b>
+                  on {shortType(k.lock)}{criticalChange(k)}
+                </span>
+              {/each}
+            </small>
+          </button>
+        {/each}
+      {:else if !s.overview.conflicts.length}
         <p class="sub">Nothing new in {s.overview.compared} compiled change{s.overview.compared === 1 ? '' : 's'}.</p>
       {/if}
       {#if s.overview.not_compiled}
@@ -105,5 +98,7 @@
   .item:hover { background: var(--hover); }
   .item .code { display: block; overflow-wrap: anywhere; }
   .item small { color: var(--sub); display: block; overflow-wrap: anywhere; }
+  .item .line { display: block; margin-top: 2px; }
+  .item b { color: var(--ink); font-weight: 600; }
   .fx { min-width: 0; overflow-wrap: anywhere; }
 </style>

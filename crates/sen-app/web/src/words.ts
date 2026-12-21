@@ -80,8 +80,10 @@ export function context(c: Change): string | null {
 /** Whether a change takes an item away or adds one, for a tag that stands out. */
 export function lifecycle(c: Change): 'removed' | 'new' | null {
   if (c.verdict.kind !== 'Unexplained' || c.kind === 'changelog' || c.kind === 'lock file' || importsOnly(c)) return null;
-  if (!c.after.some((r) => r.changed.length)) return 'removed';
-  if (!c.before.some((r) => r.changed.length)) return 'new';
+  // Only an item missing on one side is new or removed; one that only gained or lost
+  // lines is still there on both.
+  if (!c.after.length) return 'removed';
+  if (!c.before.length) return 'new';
   return null;
 }
 
@@ -157,8 +159,8 @@ export function headline(c: Change): [string, string] {
       // The Removed / New tag next to the heading says the rest.
       if (lifecycle(c)) return [n, 'Needs reading.'];
       if (importsOnly(c)) return [n, 'Only use lines changed. Check what the names now refer to.'];
-      if (!c.after.some((r) => r.changed.length)) return [`${n} removed`, 'Needs reading.'];
-      if (!c.before.some((r) => r.changed.length)) return [`${n} added`, 'Needs reading.'];
+      if (!c.after.some((r) => r.changed.length)) return [`${n}: lines removed`, 'Needs reading.'];
+      if (!c.before.some((r) => r.changed.length)) return [`${n}: lines added`, 'Needs reading.'];
       return [`${n} changed`, 'Needs reading.'];
   }
 }
@@ -275,36 +277,8 @@ const PANIC_WORD: Record<PanicCause, string> = {
   explicit: 'panic!, assert! or unreachable!',
 };
 
-/** The kind of an effect, as a short word for a tag. */
-export const EFFECT_KIND: Record<Effect['kind'], string> = {
-  lock: 'Lock',
-  wait: 'Waits',
-  syscall: 'System call',
-  panic: 'Can panic',
-  alloc: 'Allocates',
-  unknown: 'Cannot tell',
-};
-
 /** Type and function paths without their modules: `HashMap<u32, String>`. */
 export const shortType = (t: string) => t.replace(/\b[a-z_][a-z0-9_]*::/g, '');
-
-/** What an effect is, in a few words. */
-export function effectText(e: Effect): string {
-  switch (e.kind) {
-    case 'lock':
-      return `${e.primitive}${e.of ? `<${shortType(e.of)}>` : ''}${e.blocking ? '' : ', try only'}`;
-    case 'wait':
-      return e.what;
-    case 'syscall':
-      return e.what;
-    case 'panic':
-      return PANIC_WORD[e.cause];
-    case 'alloc':
-      return e.what;
-    case 'unknown':
-      return e.why;
-  }
-}
 
 /** A long function path, shortened to its last two segments outside generics. */
 export function shortFn(name: string): string {
@@ -317,4 +291,52 @@ export function shortFn(name: string): string {
     else if (depth === 0 && c === ':' && name[i + 1] === ':') cut.push(i);
   }
   return cut.length > 1 ? name.slice(cut[cut.length - 2] + 2) : name;
+}
+
+const SYSCALL_DOES: Record<string, string> = {
+  sleep: 'sleeps',
+  'file I/O': 'does file I/O',
+  network: 'uses the network',
+  'stdout or stderr': 'writes to stdout or stderr',
+  process: 'starts or talks to a process',
+  clock: 'reads the clock',
+  'spawns a thread': 'spawns a thread',
+  'operating system': 'calls the operating system',
+};
+const WAIT_DOES: Record<string, string> = {
+  'condition variable': 'waits on a condition variable',
+  'channel receive': 'waits for a channel message',
+  'channel send (may block when full)': 'sends on a channel, which can block when it is full',
+  'joins a thread': 'waits for a thread to finish',
+  'one-time initialisation': 'may wait for a one-time initialisation',
+  barrier: 'waits at a barrier',
+  'parks the thread': 'parks the thread',
+};
+
+/** What code does, as a phrase: "takes Mutex<u64>", "writes to stdout or stderr". */
+export function doesText(e: Effect): string {
+  switch (e.kind) {
+    case 'lock': {
+      const what = `${e.primitive}${e.of ? `<${shortType(e.of)}>` : ''}`;
+      return e.blocking ? `takes ${what}` : `tries ${what} without waiting`;
+    }
+    case 'wait':
+      return WAIT_DOES[e.what] ?? `waits: ${e.what}`;
+    case 'syscall':
+      return SYSCALL_DOES[e.what] ?? `makes a system call (${e.what})`;
+    case 'panic':
+      return `can panic: ${PANIC_WORD[e.cause]}`;
+    case 'alloc':
+      return e.what === 'heap memory' ? 'allocates' : `allocates: ${e.what}`;
+    case 'unknown':
+      return `cannot tell: ${shortType(e.why)}`;
+  }
+}
+
+/** What changed inside a critical section, after its lock's name: ": now also sleeps". */
+export function criticalChange(c: { added: Effect[]; removed: Effect[] }): string {
+  const parts: string[] = [];
+  if (c.added.length) parts.push(`now also ${c.added.map(doesText).join(', ')}`);
+  if (c.removed.length) parts.push(`no longer ${c.removed.map(doesText).join(', ')}`);
+  return parts.length ? `: ${parts.join('; ')}` : '';
 }

@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { churn, type Change, type Checkout, type Churn, type NoteLines, type Report, type Rev } from './api';
+  import { changeEffects, churn, type Change, type ChangeEffects, type Checkout, type Churn, type NoteLines, type Report, type Rev } from './api';
   import ImpactSection from './ImpactSection.svelte';
   import EffectsSection from './EffectsSection.svelte';
+  import { place } from './effectNotes';
+  import { fx } from './effects.svelte';
   import CheckoutNote from './CheckoutNote.svelte';
   import NoteCard from './NoteCard.svelte';
   import NoteComposer from './NoteComposer.svelte';
@@ -56,6 +58,19 @@
       .catch(() => {});
   });
   const historyFact = $derived(history ? churnFact(history) : null);
+  // Effects, once both versions are built: written on the code and listed below it.
+  let effects = $state<ChangeEffects | null>(null);
+  const built = $derived(fx.status?.state === 'done');
+  $effect(() => {
+    const asked = id;
+    effects = null;
+    if (!built) return;
+    changeEffects(asked)
+      .then((e) => {
+        if (asked === id) effects = e;
+      })
+      .catch(() => {});
+  });
   const where = (at: NoteLines) =>
     `${at.side === 'base' ? 'Before' : 'After'}, ${fileName(at.path)} ${lineRange(at.start, at.end)}`;
 </script>
@@ -94,6 +109,7 @@
               noted={notedLines(notes.list, r, s.rev, p.wholeFile)}
               onnote={(l) => notes.start({ side: s.rev, path: r.path, ...l })}
               ondefinition={(line, name) => p.ondefinition(s.rev, r.path, line, name)}
+              placed={place(effects, s.rev, r.item.end)}
             />
           {/each}
         </div>
@@ -132,7 +148,7 @@
   {/if}
   {#if [...p.change.before, ...p.change.after].some((r) => r.path.endsWith('.rs'))}
     <EffectsSection
-      {id}
+      data={effects}
       paths={[p.change.before[0]?.path ?? null, p.change.after[0]?.path ?? null]}
       onbrowse={p.onbrowse}
     />

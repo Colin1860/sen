@@ -226,7 +226,7 @@ export type Effect =
   | { kind: 'alloc'; what: string }
   | { kind: 'unknown'; why: string };
 export type Site = { effect: Effect; line: number; via: string[] };
-export type Held = { lock: Effect; line: number; released: boolean; under: Site[] };
+export type Held = { lock: Effect; line: number; released: boolean; until: number[]; under: Site[] };
 export type FxStatus = 'kept' | 'new' | 'gone';
 export type FxRow = { effect: Effect; status: FxStatus; before: Site[]; after: Site[] };
 export type HeldRow = {
@@ -239,11 +239,10 @@ export type HeldRow = {
 };
 export type ChangeEffects = { compiled: [boolean | null, boolean | null]; rows: FxRow[]; held: HeldRow[] };
 export type Order = { first: string; second: string; function: string; file: string | null; line: number };
-export type NewIn = { change: string; effects: Effect[] };
+export type Critical = { lock: string; status: FxStatus; added: Effect[]; removed: Effect[] };
+export type Changed = { change: string; new: Effect[]; gone: Effect[]; critical: Critical[] };
 export type Overview = {
-  new: NewIn[];
-  gone: NewIn[];
-  under_locks: NewIn[];
+  changes: Changed[];
   conflicts: [Order, Order][];
   compared: number;
   not_compiled: number;
