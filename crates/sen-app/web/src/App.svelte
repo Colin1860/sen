@@ -281,7 +281,7 @@
 {:else if !loaded}
   <p class="message">Loading…</p>
 {:else if view.kind === 'home' || !report}
-  <Home onopen={switchTo} />
+  <Home onopen={switchTo} onclosed={load} />
 {:else if view.kind === 'notes'}
   <NotesView {report} onshow={show} />
 {:else if view.kind === 'browse'}

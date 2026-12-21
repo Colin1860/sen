@@ -111,12 +111,22 @@ async fn archive(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Deletes an archived review, with its marks and notes. Not the one open now.
+/// Deletes an archived review, with its marks and notes. If it is the one open now, it is
+/// closed first.
 async fn remove(State(app): State<Arc<App>>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
-    if app.current().ok().and_then(|c| c.review) == Some(id) {
-        return Err(ApiError::bad("this review is open now; open another or go back to the dashboard first"));
-    }
-    let deleted = blocking(move || Ok(app.store()?.delete_review(id)?)).await?;
+    let deleted = blocking(move || {
+        let store = app.store()?;
+        let open = app.current().ok().and_then(|c| c.review) == Some(id);
+        let archived = store.review(id)?.is_some_and(|r| r.archived);
+        if !archived {
+            return Ok(false);
+        }
+        if open {
+            app.clear_current()?;
+        }
+        Ok(store.delete_review(id)?)
+    })
+    .await?;
     if !deleted {
         return Err(ApiError::bad("only archived reviews can be deleted"));
     }

@@ -124,6 +124,12 @@ impl App {
         self.current.read().ok().and_then(|c| c.clone()).ok_or_else(|| ApiError::NotFound("no review is open".into()))
     }
 
+    /// Closes the review on screen; the page falls back to the dashboard.
+    fn clear_current(&self) -> Result<()> {
+        *self.current.write().map_err(|_| eyre::eyre!("lock poisoned"))? = None;
+        Ok(())
+    }
+
     fn set_current(&self, c: Current) -> Result<()> {
         *self.current.write().map_err(|_| eyre::eyre!("lock poisoned"))? = Some(Arc::new(c));
         Ok(())

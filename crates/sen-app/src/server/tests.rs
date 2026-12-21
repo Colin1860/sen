@@ -262,20 +262,18 @@ async fn callers_and_definitions() {
 }
 
 #[tokio::test]
-async fn only_archived_reviews_that_are_not_open_can_be_deleted() {
+async fn only_archived_reviews_can_be_deleted_and_an_open_one_is_closed() {
     let dir = tempfile::tempdir().unwrap();
     let (store, cur) = review(dir.path());
     let id = cur.review.unwrap();
     let open = app(Some(store), Some(cur));
     let uri = format!("/api/reviews/{id}");
-    assert_eq!(call(&open, "DELETE", &uri, None).await.0, StatusCode::BAD_REQUEST, "open now");
-
-    // The same review on the dashboard, with nothing open.
-    let dash = app(Some(sen_store::Store::open(&dir.path().join("sen.db")).unwrap()), None);
-    assert_eq!(call(&dash, "DELETE", &uri, None).await.0, StatusCode::BAD_REQUEST, "not archived");
+    assert_eq!(call(&open, "DELETE", &uri, None).await.0, StatusCode::BAD_REQUEST, "not archived");
     let archive = format!("/api/reviews/{id}/archive");
-    assert_eq!(call(&dash, "POST", &archive, Some(json!({ "archived": true }))).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(call(&dash, "DELETE", &uri, None).await.0, StatusCode::NO_CONTENT);
-    let (_, body) = call(&dash, "GET", "/api/reviews", None).await;
+    assert_eq!(call(&open, "POST", &archive, Some(json!({ "archived": true }))).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&open, "DELETE", &uri, None).await.0, StatusCode::NO_CONTENT, "open, but archived");
+    assert_eq!(call(&open, "GET", "/api/report", None).await.0, StatusCode::NOT_FOUND, "closed");
+
+    let (_, body) = call(&open, "GET", "/api/reviews", None).await;
     assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["reviews"], json!([]));
 }

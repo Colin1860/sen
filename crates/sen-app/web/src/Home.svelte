@@ -4,8 +4,10 @@
   type Props = {
     /** Opens a review; resolves to an error message, or null once it is open. */
     onopen: (id: number) => Promise<string | null>;
+    /** The review open now was deleted, so none is open any more. */
+    onclosed: () => void;
   };
-  let { onopen }: Props = $props();
+  let { onopen, onclosed }: Props = $props();
 
   let list = $state<ReviewList | null>(null);
   let error = $state<string | null>(null);
@@ -50,7 +52,10 @@
     confirming = null;
     const err = await deleteReview(r.id);
     if (err) error = err;
-    else refresh();
+    else {
+      if (list?.current === r.id) onclosed();
+      refresh();
+    }
   }
 
   async function archive(r: ReviewItem, value: boolean) {
@@ -100,10 +105,10 @@
       </button>
       <button class="btn-link" onclick={() => check(r)}>Check for new commits</button>
       <button class="btn-link" onclick={() => archive(r, !r.archived)}>{r.archived ? 'Unarchive' : 'Archive'}</button>
-      {#if r.archived && list?.current !== r.id}
+      {#if r.archived}
         {#if confirming === r.id}
           <p class="confirm">
-            Delete for good, with its read marks{r.open_notes ? ` and ${r.open_notes} open ${r.open_notes === 1 ? 'note' : 'notes'}` : ' and notes'}?
+            Delete for good, with its read marks{r.open_notes ? ` and ${r.open_notes} open ${r.open_notes === 1 ? 'note' : 'notes'}` : ' and notes'}?{list?.current === r.id ? ' It is open now; this closes it.' : ''}
           </p>
           <button class="btn-action small" onclick={() => remove(r)}>Delete</button>
           <button class="btn-link" onclick={() => (confirming = null)}>Keep it</button>
