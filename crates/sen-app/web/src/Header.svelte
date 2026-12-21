@@ -59,6 +59,8 @@
   {/if}
   {#if p.report && p.view.kind === 'review'}
     <button class="btn-pill" onclick={() => p.onnavigate({ kind: 'browse', rev: 'head', path: null, line: null })}>Browse files</button>
+  {:else if p.report && p.view.kind === 'browse'}
+    <button class="btn-pill" onclick={() => p.onnavigate(back)}>Back to review</button>
   {/if}
   {#if !home}
     <button class="btn-pill" aria-pressed={p.view.kind === 'notes'} onclick={() => p.onnavigate(p.view.kind === 'notes' ? back : { kind: 'notes' })}>

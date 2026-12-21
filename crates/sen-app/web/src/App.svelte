@@ -22,6 +22,7 @@
   import Browser from './Browser.svelte';
   import ChangeList from './ChangeList.svelte';
   import ChangeView from './ChangeView.svelte';
+  import FilePeek from './FilePeek.svelte';
   import DefinitionPicker from './DefinitionPicker.svelte';
   import Header from './Header.svelte';
   import Home from './Home.svelte';
@@ -139,7 +140,11 @@
   }
 
   /** Stepping through changes replaces the history entry; coming from elsewhere adds one. */
+  // An unchanged file picked in the review's file tree, shown in place of the change.
+  let peek = $state<string | null>(null);
+
   function select(i: number) {
+    peek = null;
     wholeFile = false;
     finished = false;
     navigate({ kind: 'review', change: i }, view.kind !== 'review');
@@ -224,9 +229,19 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if (view.kind === 'browse' && e.key === 'Escape' && !(e.target instanceof HTMLInputElement)) {
+      e.preventDefault();
+      navigate({ kind: 'review', change: selected });
+      return;
+    }
     if (view.kind !== 'review' || notes.draft) return;
     if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (peek && e.key === 'Escape') {
+      e.preventDefault();
+      peek = null;
+      return;
+    }
     const keys: Record<string, () => void> = {
       j: () => step(1),
       k: () => step(-1),
@@ -285,8 +300,18 @@
   <p class="message">Nothing changed between these commits.</p>
 {:else}
   <div class="layout">
-    <ChangeList {report} {ordered} selected={finished ? null : selected} {read} onselect={select} onbrowse={(rev, path) => browse(rev, path)} />
-    {#if finished}
+    <ChangeList {report} {ordered} selected={finished ? null : selected} {read} onselect={select} onpeek={(path) => (peek = path)} {peek} />
+    {#if peek}
+      <FilePeek
+        path={peek}
+        onback={() => (peek = null)}
+        onbrowse={(rev, path) => {
+          peek = null;
+          browse(rev, path);
+        }}
+        ondefinition={goToDefinition}
+      />
+    {:else if finished}
       <main>
         <section class="closing">
           <div class="scene" role="img" aria-label="Every change read">{@html theme.art.closing}</div>

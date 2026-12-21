@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  import { fileList, type Change, type Report, type Rev } from './api';
+  import { fileList, type Change, type Report } from './api';
   import { testWhy } from './words';
   import { tree } from './nav';
   import TreeDir from './TreeDir.svelte';
@@ -16,8 +16,10 @@
     /** The change on screen, if any. */
     selected: number | null;
     onselect: (i: number) => void;
-    /** Open a file that has no change in the file browser. */
-    onbrowse: (rev: Rev, path: string) => void;
+    /** Show a file that has no change, in place of the change. */
+    onpeek: (path: string) => void;
+    /** The file shown that way, if any. */
+    peek: string | null;
   };
   let p: Props = $props();
 
@@ -60,6 +62,7 @@
   };
   const marked = $derived(new Set([...changed].flatMap(folders)));
   const current = $derived.by(() => {
+    if (p.peek) return p.peek;
     if (p.selected === null) return null;
     const c = p.report.changes[p.selected];
     return (c?.after[0] ?? c?.before[0])?.path ?? null;
@@ -88,7 +91,7 @@
   function choose(path: string) {
     const e = byFile.get(path);
     if (e) p.onselect(e.first);
-    else p.onbrowse('head', path);
+    else p.onpeek(path);
   }
 </script>
 

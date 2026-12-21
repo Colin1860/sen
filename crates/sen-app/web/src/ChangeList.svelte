@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Change, Report, Rev } from './api';
+  import type { Change, Report } from './api';
   import EffectsPanel from './EffectsPanel.svelte';
   import FileTreeBox from './FileTreeBox.svelte';
   import { follow } from './effects.svelte';
@@ -13,10 +13,12 @@
     selected: number | null;
     read: Set<number>;
     onselect: (i: number) => void;
-    /** Open a file in the file browser. */
-    onbrowse: (rev: Rev, path: string) => void;
+    /** Show a file this review does not change, in place of the change. */
+    onpeek: (path: string) => void;
+    /** The file shown that way, if any. */
+    peek: string | null;
   };
-  let { report, ordered, selected, read, onselect, onbrowse }: Props = $props();
+  let { report, ordered, selected, read, onselect, onpeek, peek }: Props = $props();
 
   const inGroup = (g: Group) => ordered.filter(([c]) => groupOf(c) === g);
   /** Items the change takes away or adds, counted. */
@@ -26,7 +28,7 @@
 </script>
 
 <aside>
-  <FileTreeBox {report} {ordered} {selected} {onselect} {onbrowse} />
+  <FileTreeBox {report} {ordered} {selected} {onselect} {onpeek} {peek} />
   <EffectsPanel {report} {onselect} />
   {#if removed || added}
     <p class="tally">
