@@ -187,7 +187,6 @@ export function facts(c: Change): Fact[] {
       }
       if (importsOnly(c)) break;
       out.push({ head: 'Not checked', text: 'No check explains these lines.' });
-      if (v.claimed) out.push({ head: 'Backend guess', text: `sem-core says: ${v.claimed.toLowerCase()}. Not verified.` });
       break;
     case 'MovedEdited':
       {
