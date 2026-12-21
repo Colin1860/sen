@@ -41,7 +41,7 @@
   {:else if fx.status.state === 'running'}
     <p class="sub">{fx.status.steps.at(-1) ?? 'Starting'}…</p>
   {:else if fx.status.state !== 'done'}
-    <p class="sub">See Effects at the top of the list on the left.</p>
+    <p class="sub">See the Effects box on the left.</p>
   {:else if !p.data}
     <p class="sub">Not Rust code, or not part of a built library or binary.</p>
   {:else if notCompiled}

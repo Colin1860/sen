@@ -89,7 +89,10 @@
   .sub { color: var(--sub); font-size: 13px; margin: 4px 0 8px; }
   .small { font-size: 12px; }
   .busy { font-style: italic; }
-  pre { white-space: pre-wrap; font-size: 11px; max-height: 240px; overflow: auto; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; max-height: 240px; overflow: auto; }
+  /* The box is narrow: long button labels wrap instead of leaving it. */
+  .fx :global(.btn-action) { white-space: normal; max-width: 100%; border-radius: 14px; text-align: center; }
+  details { max-width: 100%; }
   .pair { font-size: 13px; margin: 4px 0; overflow-wrap: anywhere; }
   .item {
     display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 8px;
