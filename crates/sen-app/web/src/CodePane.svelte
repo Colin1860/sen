@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import type { ScrollPair } from './scrollSync.svelte';
   import { languageOf, monaco } from './monaco';
   import type { Lines } from './api';
   import type { LineNote, Section } from './effectNotes';
@@ -14,6 +15,8 @@
     tone: 'removed' | 'added' | 'moved';
     /** Fill the space given by the parent instead of growing with the text. */
     fill?: boolean;
+    /** Scroll together with the panes of this pair. */
+    pair?: ScrollPair;
     /** A file line to scroll to and mark, as when following a search hit. */
     target?: number;
     /** File lines edited inside moved code: drawn over the highlight as removed or added. */
@@ -32,7 +35,7 @@
     /** Critical sections, drawn as a bar beside the lines. */
     sections?: Section[];
   };
-  let { path, text, firstLine, highlights, tone, fill = false, target, edits = [], editTone = 'added', noted = [], onselect, onnote, ondefinition, effectNotes = [], sections = [] }: Props = $props();
+  let { path, text, firstLine, highlights, tone, fill = false, pair, target, edits = [], editTone = 'added', noted = [], onselect, onnote, ondefinition, effectNotes = [], sections = [] }: Props = $props();
 
   let host: HTMLDivElement;
   let editor: monaco.editor.IStandaloneCodeEditor | undefined;
@@ -86,7 +89,10 @@
     };
     editor.onDidContentSizeChange(fit);
     fit();
+    // The first changed line lines up with the other side's.
+    if (pair) leave = pair.join(editor, () => Math.max(1, (highlights[0]?.start ?? firstLine) - firstLine + 1));
   });
+  let leave: (() => void) | undefined;
 
   $effect(() => {
     if (!editor) return;
@@ -163,7 +169,10 @@
     decorations!.set(marks);
   });
 
-  onDestroy(() => editor?.dispose());
+  onDestroy(() => {
+    leave?.();
+    editor?.dispose();
+  });
 </script>
 
 <div class={['pane', { fill }]} bind:this={host}></div>

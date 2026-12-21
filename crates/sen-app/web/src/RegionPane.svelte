@@ -2,6 +2,7 @@
   import CodePane from './CodePane.svelte';
   import { file, type Lines, type Region, type Rev } from './api';
   import type { Placed } from './effectNotes';
+  import type { ScrollPair } from './scrollSync.svelte';
 
   type Props = {
     region: Region;
@@ -22,8 +23,10 @@
     ondefinition?: (line: number, name: string) => void;
     /** Effects placed on this side's lines. */
     placed?: Placed;
+    /** Scrolls together with the other side's pane. */
+    pair?: ScrollPair;
   };
-  let { region, rev, caption, tone, wholeFile, onopen, onedit, edits = [], noted = [], onnote, ondefinition, placed }: Props = $props();
+  let { region, rev, caption, tone, wholeFile, onopen, onedit, edits = [], noted = [], onnote, ondefinition, placed, pair }: Props = $props();
 
   // The lines selected in the code; without a selection a note goes on the first changed
   // lines, or else the whole item.
@@ -59,7 +62,7 @@
     <p class="note">This file does not exist at {rev}.</p>
   {:else}
     {#key `${region.path}:${view.firstLine}:${wholeFile}`}
-      <CodePane path={region.path} text={view.text} firstLine={view.firstLine} highlights={region.changed} {tone} {edits} editTone={rev === 'base' ? 'removed' : 'added'} {noted} effectNotes={placed?.notes} sections={placed?.sections} onselect={(l) => (selection = l)} onnote={onnote ? note : undefined} {ondefinition} />
+      <CodePane path={region.path} text={view.text} firstLine={view.firstLine} highlights={region.changed} {tone} {edits} editTone={rev === 'base' ? 'removed' : 'added'} {noted} effectNotes={placed?.notes} sections={placed?.sections} {pair} onselect={(l) => (selection = l)} onnote={onnote ? note : undefined} {ondefinition} />
     {/key}
   {/if}
 </section>

@@ -8,6 +8,7 @@
   import NoteCard from './NoteCard.svelte';
   import NoteComposer from './NoteComposer.svelte';
   import RegionPane from './RegionPane.svelte';
+  import { ScrollPair, scrollSync } from './scrollSync.svelte';
   import { notedLines } from './notes';
   import { notes } from './notes.svelte';
   import { crosses, sameCode } from './review';
@@ -42,6 +43,15 @@
     { rev: 'head' as const, regions: p.change.after, word: 'After', tone: sameCode(p.change) ? 'moved' : 'added' },
   ] as const);
   const crossing = $derived(crosses(p.change));
+
+  // The n-th pane before scrolls with the n-th pane after.
+  const both = $derived(p.change.before.length > 0 && p.change.after.length > 0);
+  const pairs: ScrollPair[] = [];
+  const pairAt = (i: number) => (pairs[i] ??= new ScrollPair());
+  function toggleSync(on: boolean) {
+    scrollSync.on = on;
+    if (on) for (const pr of pairs) pr.realign();
+  }
   const mine = $derived(notes.of(p.index));
   const draftAt = $derived(notes.draft?.at ?? null);
   const id = $derived(p.report.change_ids[p.index]);
@@ -84,7 +94,15 @@
       </h2>
       <p class="sub">{heading[1]}</p>
     </div>
-    <button class="btn-action" onclick={p.ontoggleread}>{p.read ? 'Mark as unread' : 'Mark as read'}</button>
+    <div class="top-actions">
+      {#if both}
+        <label class="sync" title="Scroll before and after together">
+          <input type="checkbox" checked={scrollSync.on} onchange={(e) => toggleSync(e.currentTarget.checked)} />
+          Scroll together
+        </label>
+      {/if}
+      <button class="btn-action" onclick={p.ontoggleread}>{p.read ? 'Mark as unread' : 'Mark as read'}</button>
+    </div>
   </div>
 
   <div class={['panes', { single: !p.change.before.length || !p.change.after.length, 'with-crossing': crossing }]}>
@@ -96,8 +114,9 @@
       {/if}
       {#if s.regions.length}
         <div class="side">
-          {#each s.regions as r}
+          {#each s.regions as r, i}
             <RegionPane
+              pair={both ? pairAt(i) : undefined}
               region={r}
               rev={s.rev}
               caption={`${s.word}, ${fileName(r.path)}`}
@@ -160,6 +179,9 @@
 
 <style>
   main { min-width: 0; }
+  .top-actions { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
+  .sync { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--sub); cursor: pointer; user-select: none; }
+  .sync input { accent-color: var(--action); margin: 0; }
   .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
   .headline { font-size: 22px; margin: 0; }
   .sub { margin: 2px 0 16px; }
