@@ -31,7 +31,9 @@ fn files() -> impl Strategy<Value = Vec<FilePair>> {
             .filter(|(_, (b, a, _))| b.is_some() || a.is_some())
             .map(|(i, (before, after, rename))| FilePair {
                 old_path: before.as_ref().map(|_| PathBuf::from(format!("f{i}.rs"))),
-                new_path: after.as_ref().map(|_| PathBuf::from(if rename { format!("g{i}.rs") } else { format!("f{i}.rs") })),
+                new_path: after
+                    .as_ref()
+                    .map(|_| PathBuf::from(if rename { format!("g{i}.rs") } else { format!("f{i}.rs") })),
                 before,
                 after,
             })
@@ -40,8 +42,15 @@ fn files() -> impl Strategy<Value = Vec<FilePair>> {
 }
 
 const RELATIONS: [Relation; 9] = [
-    Relation::Same, Relation::Moved, Relation::Renamed, Relation::Reordered, Relation::Edited,
-    Relation::Extracted, Relation::Inlined, Relation::Added, Relation::Deleted,
+    Relation::Same,
+    Relation::Moved,
+    Relation::Renamed,
+    Relation::Reordered,
+    Relation::Edited,
+    Relation::Extracted,
+    Relation::Inlined,
+    Relation::Added,
+    Relation::Deleted,
 ];
 
 /// Random spans over existing and made-up paths, often out of range or overlapping.
@@ -53,7 +62,14 @@ fn claims() -> impl Strategy<Value = Vec<Claim>> {
         prop::collection::vec(span, 0..3),
         prop::sample::select(RELATIONS.to_vec()),
     )
-        .prop_map(|(before, after, relation)| Claim { before, after, relation, label: "random".into(), kind: None, parent: None });
+        .prop_map(|(before, after, relation)| Claim {
+            before,
+            after,
+            relation,
+            label: "random".into(),
+            kind: None,
+            parent: None,
+        });
     prop::collection::vec(claim, 0..8)
 }
 

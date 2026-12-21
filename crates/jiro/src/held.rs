@@ -62,7 +62,10 @@ fn released_type(name: &str) -> Option<String> {
     let before = &name[..i];
     let kind_start = before.rfind(|c: char| !c.is_alphanumeric() && c != '_').map_or(0, |k| k + 1);
     let kind = &name[kind_start..i];
-    if !matches!(kind, "Mutex" | "RwLockRead" | "RwLockWrite" | "ReentrantMutex" | "MappedMutex" | "RwLockUpgradableRead") {
+    if !matches!(
+        kind,
+        "Mutex" | "RwLockRead" | "RwLockWrite" | "ReentrantMutex" | "MappedMutex" | "RwLockUpgradableRead"
+    ) {
         return None;
     }
     let args_start = i + "Guard<".len();
@@ -146,7 +149,8 @@ impl Ctx<'_> {
                 Class::Follow => {}
             }
         }
-        let poisoned = frames.iter().any(|fr| self.node_name(fr.subprogram).is_some_and(|(_, n)| n.contains("PoisonError")));
+        let poisoned =
+            frames.iter().any(|fr| self.node_name(fr.subprogram).is_some_and(|(_, n)| n.contains("PoisonError")));
         match callee {
             Some(Callee::Direct(sym)) => {
                 if let Some(t) = self.g.find_symbol(self.m, sym) {
@@ -175,7 +179,9 @@ impl Ctx<'_> {
                     if let Class::Effects(es) = known::class_of_external(&name) {
                         for e in es {
                             let e = match e {
-                                Effect::Panic { cause: PanicCause::Unwrap } if poisoned => Effect::Panic { cause: PanicCause::Poisoned },
+                                Effect::Panic { cause: PanicCause::Unwrap } if poisoned => {
+                                    Effect::Panic { cause: PanicCause::Poisoned }
+                                }
                                 e => e,
                             };
                             f.effects.push((e, vec![name.clone()]));
@@ -184,10 +190,14 @@ impl Ctx<'_> {
                 }
             }
             Some(Callee::Indirect)
-                if frames.first().and_then(|fr| self.node_name(fr.subprogram)).is_some_and(|(_, n)| known::known_indirect(n)) => {}
-            Some(Callee::Indirect) => {
-                f.effects.push((Effect::Unknown { why: "calls through a pointer (dyn, fn pointer or closure)".into() }, Vec::new()))
-            }
+                if frames
+                    .first()
+                    .and_then(|fr| self.node_name(fr.subprogram))
+                    .is_some_and(|(_, n)| known::known_indirect(n)) => {}
+            Some(Callee::Indirect) => f.effects.push((
+                Effect::Unknown { why: "calls through a pointer (dyn, fn pointer or closure)".into() },
+                Vec::new(),
+            )),
             Some(Callee::Asm(_)) => f.effects.push((Effect::Unknown { why: "inline assembly".into() }, Vec::new())),
             None => {}
         }
@@ -355,19 +365,27 @@ mod tests {
             Some("u32")
         );
         assert_eq!(
-            released_type("core::ptr::drop_glue::<std::sync::poison::mutex::MutexGuard<alloc::vec::Vec<u8>>>").as_deref(),
+            released_type("core::ptr::drop_glue::<std::sync::poison::mutex::MutexGuard<alloc::vec::Vec<u8>>>")
+                .as_deref(),
             Some("alloc::vec::Vec<u8>")
         );
         assert_eq!(
-            released_type("<lock_api::mutex::MutexGuard<parking_lot::raw_mutex::RawMutex, u64> as core::ops::drop::Drop>::drop")
-                .as_deref(),
+            released_type(
+                "<lock_api::mutex::MutexGuard<parking_lot::raw_mutex::RawMutex, u64> as core::ops::drop::Drop>::drop"
+            )
+            .as_deref(),
             Some("u64")
         );
         assert_eq!(
-            released_type("<std::sync::poison::rwlock::RwLockReadGuard<alloc::string::String> as core::ops::drop::Drop>::drop")
-                .as_deref(),
+            released_type(
+                "<std::sync::poison::rwlock::RwLockReadGuard<alloc::string::String> as core::ops::drop::Drop>::drop"
+            )
+            .as_deref(),
             Some("alloc::string::String")
         );
-        assert_eq!(released_type("<std::sync::poison::mutex::MutexGuard<u32> as core::ops::deref::Deref>::deref"), None);
+        assert_eq!(
+            released_type("<std::sync::poison::mutex::MutexGuard<u32> as core::ops::deref::Deref>::deref"),
+            None
+        );
     }
 }

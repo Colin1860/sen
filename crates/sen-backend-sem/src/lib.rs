@@ -5,11 +5,11 @@
 //! report it as deleted plus added.
 
 use sem_core::model::change::{ChangeType, SemanticChange};
+use sem_core::model::entity::SemanticEntity;
 use sem_core::model::identity::match_entities;
+use sem_core::parser::calls::{self, SiteAnswer};
 use sem_core::parser::plugins::create_default_registry;
 use sem_core::parser::registry::ParserRegistry;
-use sem_core::model::entity::SemanticEntity;
-use sem_core::parser::calls::{self, SiteAnswer};
 use sen_core::nav::{Answer, CodeIndex, IndexItem, Site};
 use sen_core::{Backend, Claim, FilePair, Item, Relation, Span};
 
@@ -105,7 +105,8 @@ impl Backend for SemCore {
                 let line_of = line_starts(text);
                 for (at, call, answer) in sites {
                     let at = at as usize;
-                    let name: String = text.get(at..).unwrap_or("").chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                    let name: String =
+                        text.get(at..).unwrap_or("").chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
                     let line = line_of.partition_point(|&s| s <= at);
                     let answer = match answer {
                         SiteAnswer::Defs(ids) => Answer::Defs { ids },
@@ -278,7 +279,11 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("b")).unwrap();
         std::fs::write(dir.path().join("Cargo.toml"), "[workspace]\nmembers = [\"a\", \"b\"]\n").unwrap();
         std::fs::write(dir.path().join("a/Cargo.toml"), "[package]\nname = \"a\"\n").unwrap();
-        std::fs::write(dir.path().join("b/Cargo.toml"), "[package]\nname = \"b\"\n[dependencies]\na = { path = \"../a\" }\n").unwrap();
+        std::fs::write(
+            dir.path().join("b/Cargo.toml"),
+            "[package]\nname = \"b\"\n[dependencies]\na = { path = \"../a\" }\n",
+        )
+        .unwrap();
         let files = vec![
             ("a/src/lib.rs".to_owned(), "pub fn helper() -> u8 { 1 }\n".to_owned()),
             ("b/src/lib.rs".to_owned(), "pub fn user() -> u8 {\n    a::helper() + mystery.go()\n}\n".to_owned()),

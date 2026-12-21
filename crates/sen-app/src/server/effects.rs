@@ -122,11 +122,21 @@ fn lock(m: &Mutex<Job>) -> ApiResult<std::sync::MutexGuard<'_, Job>> {
 #[serde(tag = "state", rename_all = "snake_case")]
 enum StatusOut {
     /// Not built yet. `rust`: whether any changed file is Rust.
-    Idle { rust: bool },
-    Running { steps: Vec<String> },
-    NeedsNetwork { message: String },
-    Failed { message: String },
-    Done { overview: Overview },
+    Idle {
+        rust: bool,
+    },
+    Running {
+        steps: Vec<String>,
+    },
+    NeedsNetwork {
+        message: String,
+    },
+    Failed {
+        message: String,
+    },
+    Done {
+        overview: Overview,
+    },
 }
 
 /// What is new across the whole review.
@@ -167,7 +177,9 @@ async fn status(State(app): State<Arc<App>>) -> ApiResult<Json<StatusOut>> {
     let cur = app.current()?;
     let job = lock(&cur.effects)?;
     let out = match &*job {
-        Job::Idle => StatusOut::Idle { rust: !rust_paths(&cur, Rev::Base).is_empty() || !rust_paths(&cur, Rev::Head).is_empty() },
+        Job::Idle => {
+            StatusOut::Idle { rust: !rust_paths(&cur, Rev::Base).is_empty() || !rust_paths(&cur, Rev::Head).is_empty() }
+        }
         Job::Running(steps) => StatusOut::Running { steps: steps.clone() },
         Job::NeedsNetwork(m) => StatusOut::NeedsNetwork { message: m.clone() },
         Job::Failed(m) => StatusOut::Failed { message: m.clone() },
@@ -192,12 +204,18 @@ fn overview(cur: &Current, v: &Versions) -> Overview {
             o.not_compiled += 1;
             continue;
         }
-        let pick = |s: Status| -> Vec<Effect> { e.rows.iter().filter(|r| r.status == s).map(|r| r.effect.clone()).collect() };
+        let pick =
+            |s: Status| -> Vec<Effect> { e.rows.iter().filter(|r| r.status == s).map(|r| r.effect.clone()).collect() };
         let critical: Vec<Critical> = e
             .held
             .iter()
             .filter(|h| !h.added.is_empty() || !h.removed.is_empty())
-            .map(|h| Critical { lock: h.lock.clone(), status: h.status, added: h.added.clone(), removed: h.removed.clone() })
+            .map(|h| Critical {
+                lock: h.lock.clone(),
+                status: h.status,
+                added: h.added.clone(),
+                removed: h.removed.clone(),
+            })
             .collect();
         let changed = Changed { change: id.clone(), new: pick(Status::New), gone: pick(Status::Gone), critical };
         if !changed.new.is_empty() || !changed.gone.is_empty() || !changed.critical.is_empty() {

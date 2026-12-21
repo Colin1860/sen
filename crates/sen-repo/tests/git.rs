@@ -46,9 +46,7 @@ fn changes_and_blobs_between_two_commits() {
     assert_eq!(statuses, [Status::Added, Status::Deleted, Status::Modified, Status::Renamed(100)]);
 
     let keep = &changes[2];
-    let blobs = repo
-        .blobs(&[keep.old.as_ref().unwrap().oid.clone(), keep.new.as_ref().unwrap().oid.clone()])
-        .unwrap();
+    let blobs = repo.blobs(&[keep.old.as_ref().unwrap().oid.clone(), keep.new.as_ref().unwrap().oid.clone()]).unwrap();
     assert_eq!(blobs, [b"fn a() {}\n".to_vec(), b"fn a() { b() }\n".to_vec()]);
 }
 
@@ -174,7 +172,8 @@ fn blobs_at_and_history_of_a_file() {
     let hist = repo.history("HEAD", Path::new("src/a.rs"), 0, 10).unwrap();
     assert_eq!(hist.len(), 2);
     assert_eq!(hist[0].0, repo.resolve("HEAD~2").unwrap(), "newest first");
-    let tomorrow = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + 86_400;
+    let tomorrow =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + 86_400;
     assert!(repo.history("HEAD", Path::new("src/a.rs"), tomorrow, 10).unwrap().is_empty());
     assert_eq!(repo.history("HEAD", Path::new("src/a.rs"), 0, 1).unwrap().len(), 1);
 }

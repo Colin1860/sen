@@ -250,7 +250,10 @@ mod tests {
         let a = "fn key_hash(k: &Key) -> u64 { let h = k.hash(); h }";
         let b = "fn tile_key(key: &Key) -> u64 { let out = key.hash(); out }";
         let Compare::Renamed { renames, in_macro } = compare(a, b) else { panic!() };
-        assert_eq!(renames, [("h".into(), "out".into()), ("k".into(), "key".into()), ("key_hash".into(), "tile_key".into())]);
+        assert_eq!(
+            renames,
+            [("h".into(), "out".into()), ("k".into(), "key".into()), ("key_hash".into(), "tile_key".into())]
+        );
         assert!(!in_macro);
     }
 

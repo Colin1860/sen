@@ -91,8 +91,16 @@ impl Repo {
     /// Files that differ between two commits, with rename detection.
     pub fn changed_files(&self, base: &Oid, head: &Oid) -> Result<Vec<RawChange>> {
         let out = self.git(&[
-            "diff", "--raw", "-z", "--no-abbrev", "-M", "--no-ext-diff", "--no-textconv",
-            "--end-of-options", base, head,
+            "diff",
+            "--raw",
+            "-z",
+            "--no-abbrev",
+            "-M",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--end-of-options",
+            base,
+            head,
         ])?;
         parse_raw(&out)
     }
@@ -272,14 +280,19 @@ impl Repo {
             let (Some(path), Some(n), Some(text)) = (parts.next(), parts.next(), parts.next()) else { continue };
             let path = path.strip_prefix(prefix.as_bytes()).unwrap_or(path);
             let Some(n) = std::str::from_utf8(n).ok().and_then(|n| n.parse().ok()) else { continue };
-            hits.push(GrepHit { path: path_from_bytes(path), line: n, text: String::from_utf8_lossy(text).into_owned() });
+            hits.push(GrepHit {
+                path: path_from_bytes(path),
+                line: n,
+                text: String::from_utf8_lossy(text).into_owned(),
+            });
         }
         Ok(Grep { hits, truncated })
     }
 
     /// The commit the checkout is at; `None` before the first commit.
     pub fn checkout_head(&self) -> Result<Option<Oid>> {
-        let out = self.command(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).output().wrap_err("running git")?;
+        let out =
+            self.command(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).output().wrap_err("running git")?;
         if !out.status.success() {
             return Ok(None);
         }
@@ -309,15 +322,22 @@ impl Repo {
             return Ok(Vec::new());
         }
         let out = self.git(&[
-            "diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--ignore-submodules",
-            "--end-of-options", "HEAD",
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules",
+            "--end-of-options",
+            "HEAD",
         ])?;
         Ok(out.split(|&b| b == 0).filter(|p| !p.is_empty()).map(path_from_bytes).collect())
     }
 
     /// `(name, fetch URL)` of every remote.
     pub fn remotes(&self) -> Result<Vec<(String, String)>> {
-        let out = self.command(&["config", "-z", "--get-regexp", r"^remote\..*\.url$"]).output().wrap_err("running git")?;
+        let out =
+            self.command(&["config", "-z", "--get-regexp", r"^remote\..*\.url$"]).output().wrap_err("running git")?;
         // Exit code 1: no remotes.
         if !out.status.success() {
             return Ok(Vec::new());
@@ -350,8 +370,15 @@ impl Repo {
         ensure!(!remote.starts_with('-'), "remote may not start with '-': {remote}");
         ensure!(refs.iter().all(|r| !r.starts_with('-') && !r.contains(':')), "unexpected ref to fetch");
         let mut args = vec![
-            "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
-            "--no-auto-gc", "--no-auto-maintenance", "--end-of-options", remote,
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+            "--no-auto-gc",
+            "--no-auto-maintenance",
+            "--end-of-options",
+            remote,
         ];
         args.extend_from_slice(refs);
         self.git(&args).map(drop)
@@ -395,8 +422,7 @@ fn parse_raw(out: &[u8]) -> Result<Vec<RawChange>> {
     while let Some(meta) = fields.next() {
         let meta = std::str::from_utf8(meta)?;
         let meta = meta.strip_prefix(':').ok_or_eyre("raw diff: missing ':'")?;
-        let [old_mode, new_mode, old_oid, new_oid, status] = meta.split(' ').collect::<Vec<_>>()[..]
-        else {
+        let [old_mode, new_mode, old_oid, new_oid, status] = meta.split(' ').collect::<Vec<_>>()[..] else {
             bail!("raw diff: bad line {meta}");
         };
         let mut path = || -> Result<PathBuf> {
@@ -408,16 +434,8 @@ fn parse_raw(out: &[u8]) -> Result<Vec<RawChange>> {
         let new_mode = u32::from_str_radix(new_mode, 8)?;
         let entry = |path: PathBuf, mode, oid: &str| Entry { path, mode, oid: oid.to_owned() };
         let change = match status.as_bytes().first() {
-            Some(b'A') => RawChange {
-                status: Status::Added,
-                old: None,
-                new: Some(entry(first, new_mode, new_oid)),
-            },
-            Some(b'D') => RawChange {
-                status: Status::Deleted,
-                old: Some(entry(first, old_mode, old_oid)),
-                new: None,
-            },
+            Some(b'A') => RawChange { status: Status::Added, old: None, new: Some(entry(first, new_mode, new_oid)) },
+            Some(b'D') => RawChange { status: Status::Deleted, old: Some(entry(first, old_mode, old_oid)), new: None },
             Some(b'M' | b'T') => RawChange {
                 status: if status.starts_with('M') { Status::Modified } else { Status::TypeChanged },
                 old: Some(entry(first.clone(), old_mode, old_oid)),

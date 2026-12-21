@@ -66,7 +66,10 @@ pub enum Compare {
     SameTokens,
     /// Same tokens up to these renames (old, new). `in_macro`: a renamed name occurs in a
     /// macro body or attribute, where hygiene and macro rules may treat it differently.
-    Renamed { renames: Vec<(String, String)>, in_macro: bool },
+    Renamed {
+        renames: Vec<(String, String)>,
+        in_macro: bool,
+    },
     Different,
 }
 

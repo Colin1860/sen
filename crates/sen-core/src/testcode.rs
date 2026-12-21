@@ -62,7 +62,10 @@ const TEST_ATTRS: &[&str] = &[
 
 fn test_attr(line: &str) -> Option<&'static str> {
     let l = line.trim();
-    TEST_ATTRS.iter().find(|a| l.starts_with(**a)).map(|a| if a.ends_with(']') { *a } else { a.trim_start_matches("#[") })
+    TEST_ATTRS
+        .iter()
+        .find(|a| l.starts_with(**a))
+        .map(|a| if a.ends_with(']') { *a } else { a.trim_start_matches("#[") })
 }
 
 /// A test attribute on the item: on its first lines, or just above them (backends do not

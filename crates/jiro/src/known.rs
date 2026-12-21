@@ -10,14 +10,28 @@ use serde::Serialize;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Effect {
     /// Takes a lock. `of`: the protected type, when the name says it.
-    Lock { primitive: String, of: Option<String>, blocking: bool },
+    Lock {
+        primitive: String,
+        of: Option<String>,
+        blocking: bool,
+    },
     /// Waits for something else: a condition variable, a channel, a thread, a one-time init.
-    Wait { what: String },
-    Syscall { what: String },
-    Panic { cause: PanicCause },
-    Alloc { what: String },
+    Wait {
+        what: String,
+    },
+    Syscall {
+        what: String,
+    },
+    Panic {
+        cause: PanicCause,
+    },
+    Alloc {
+        what: String,
+    },
     /// Cannot tell what happens there.
-    Unknown { why: String },
+    Unknown {
+        why: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -71,7 +85,9 @@ pub fn class_of_external(name: &str) -> Class {
         return Class::Effects(vec![e]);
     }
     match precompiled(name) {
-        Some(Class::Follow) | None => Class::Effects(vec![Effect::Unknown { why: format!("calls precompiled {}", short(name)) }]),
+        Some(Class::Follow) | None => {
+            Class::Effects(vec![Effect::Unknown { why: format!("calls precompiled {}", short(name)) }])
+        }
         Some(c) => c,
     }
 }
@@ -163,7 +179,10 @@ fn lock(name: &str) -> Option<Effect> {
     let of = if ty.starts_with("lock_api::") {
         // lock_api::Mutex<RawMutex, T>
         args.get(1)
-    } else if ["std::sync::", "tokio::sync::", "async_lock::", "futures_util::lock::", "spin::"].iter().any(|p| ty.starts_with(p)) {
+    } else if ["std::sync::", "tokio::sync::", "async_lock::", "futures_util::lock::", "spin::"]
+        .iter()
+        .any(|p| ty.starts_with(p))
+    {
         args.first()
     } else {
         return None;
@@ -197,8 +216,12 @@ fn wait(name: &str) -> Option<Effect> {
         let method = method.split("::").next().unwrap_or(method);
         match (type_name(ty), method) {
             ("Condvar", m) if m.starts_with("wait") && ty.starts_with("std::sync") => "condition variable",
-            ("Receiver", "recv" | "recv_timeout" | "recv_deadline" | "iter") if ty.starts_with("std::sync::mpsc") => "channel receive",
-            ("Sender" | "SyncSender", "send") if ty.starts_with("std::sync::mpsc") => "channel send (may block when full)",
+            ("Receiver", "recv" | "recv_timeout" | "recv_deadline" | "iter") if ty.starts_with("std::sync::mpsc") => {
+                "channel receive"
+            }
+            ("Sender" | "SyncSender", "send") if ty.starts_with("std::sync::mpsc") => {
+                "channel send (may block when full)"
+            }
             ("JoinHandle", "join") => "joins a thread",
             ("OnceLock", "get_or_init" | "initialize" | "get_or_try_init" | "wait") => "one-time initialisation",
             ("LazyLock", "force" | "deref") => "one-time initialisation",
@@ -217,20 +240,74 @@ fn wait(name: &str) -> Option<Effect> {
 }
 
 const LIBC_IO: &[&str] = &[
-    "read", "write", "pread", "pwrite", "readv", "writev", "open", "openat", "close", "fsync", "fdatasync", "lseek",
-    "stat", "fstat", "lstat", "poll", "select", "epoll_wait", "epoll_ctl", "kevent", "kqueue", "recv", "recvfrom",
-    "recvmsg", "send", "sendto", "sendmsg", "accept", "accept4", "connect", "bind", "listen", "socket", "ioctl",
-    "fcntl", "mmap", "munmap", "mprotect", "madvise", "futex", "syscall", "getrandom", "getentropy",
+    "read",
+    "write",
+    "pread",
+    "pwrite",
+    "readv",
+    "writev",
+    "open",
+    "openat",
+    "close",
+    "fsync",
+    "fdatasync",
+    "lseek",
+    "stat",
+    "fstat",
+    "lstat",
+    "poll",
+    "select",
+    "epoll_wait",
+    "epoll_ctl",
+    "kevent",
+    "kqueue",
+    "recv",
+    "recvfrom",
+    "recvmsg",
+    "send",
+    "sendto",
+    "sendmsg",
+    "accept",
+    "accept4",
+    "connect",
+    "bind",
+    "listen",
+    "socket",
+    "ioctl",
+    "fcntl",
+    "mmap",
+    "munmap",
+    "mprotect",
+    "madvise",
+    "futex",
+    "syscall",
+    "getrandom",
+    "getentropy",
 ];
 const LIBC_SLEEP: &[&str] = &["nanosleep", "usleep", "sleep", "clock_nanosleep"];
 const LIBC_CLOCK: &[&str] = &["clock_gettime", "gettimeofday", "mach_absolute_time", "mach_continuous_time"];
 const LIBC_ALLOC: &[&str] = &["malloc", "calloc", "realloc", "posix_memalign", "aligned_alloc", "memalign", "valloc"];
 const CLEAN_EXACT: &[&str] = &[
-    "memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen", "free", "__rust_dealloc", "__rustc::__rust_dealloc",
-    "__rust_no_alloc_shim_is_unstable", "__rust_no_alloc_shim_is_unstable_v2",
-    "__rustc::__rust_no_alloc_shim_is_unstable", "__rustc::__rust_no_alloc_shim_is_unstable_v2", "rust_eh_personality",
-    "std::panicking::panic_count::is_zero_slow_path", "pthread_mutex_unlock", "pthread_rwlock_unlock",
-    "pthread_cond_signal", "pthread_cond_broadcast", "abort",
+    "memcpy",
+    "memmove",
+    "memset",
+    "memcmp",
+    "bcmp",
+    "strlen",
+    "free",
+    "__rust_dealloc",
+    "__rustc::__rust_dealloc",
+    "__rust_no_alloc_shim_is_unstable",
+    "__rust_no_alloc_shim_is_unstable_v2",
+    "__rustc::__rust_no_alloc_shim_is_unstable",
+    "__rustc::__rust_no_alloc_shim_is_unstable_v2",
+    "rust_eh_personality",
+    "std::panicking::panic_count::is_zero_slow_path",
+    "pthread_mutex_unlock",
+    "pthread_rwlock_unlock",
+    "pthread_cond_signal",
+    "pthread_cond_broadcast",
+    "abort",
 ];
 
 /// Known precompiled functions. `Some(Follow)` for names to look inside when compiled in.
@@ -336,7 +413,9 @@ fn precompiled(name: &str) -> Option<Class> {
         ]));
     }
     // Growing a Vec or String: std ships some of these precompiled (`RawVec<u8>`).
-    if (name.starts_with("<alloc::raw_vec::RawVec") || name.starts_with("alloc::raw_vec::")) && name.contains("deallocate") {
+    if (name.starts_with("<alloc::raw_vec::RawVec") || name.starts_with("alloc::raw_vec::"))
+        && name.contains("deallocate")
+    {
         return Some(Class::Clean);
     }
     if (name.starts_with("<alloc::raw_vec::RawVec") || name.starts_with("alloc::raw_vec::"))
@@ -408,17 +487,36 @@ mod tests {
     #[test]
     fn precompiled_calls() {
         let class = |n| class_of_external(n);
-        assert_eq!(class("std::thread::functions::sleep"), Class::Effects(vec![Effect::Syscall { what: "sleep".into() }]));
-        assert_eq!(class("std::fs::read_to_string::inner"), Class::Effects(vec![Effect::Syscall { what: "file I/O".into() }]));
+        assert_eq!(
+            class("std::thread::functions::sleep"),
+            Class::Effects(vec![Effect::Syscall { what: "sleep".into() }])
+        );
+        assert_eq!(
+            class("std::fs::read_to_string::inner"),
+            Class::Effects(vec![Effect::Syscall { what: "file I/O".into() }])
+        );
         assert_eq!(class("__rustc::__rust_alloc"), Class::Effects(vec![Effect::Alloc { what: "heap memory".into() }]));
-        assert_eq!(class("__rust_realloc"), Class::Effects(vec![Effect::Alloc { what: "grows or shrinks heap memory".into() }]));
-        assert_eq!(class("core::panicking::panic_bounds_check"), Class::Effects(vec![Effect::Panic { cause: PanicCause::Bounds }]));
-        assert_eq!(class("core::result::unwrap_failed"), Class::Effects(vec![Effect::Panic { cause: PanicCause::Unwrap }]));
+        assert_eq!(
+            class("__rust_realloc"),
+            Class::Effects(vec![Effect::Alloc { what: "grows or shrinks heap memory".into() }])
+        );
+        assert_eq!(
+            class("core::panicking::panic_bounds_check"),
+            Class::Effects(vec![Effect::Panic { cause: PanicCause::Bounds }])
+        );
+        assert_eq!(
+            class("core::result::unwrap_failed"),
+            Class::Effects(vec![Effect::Panic { cause: PanicCause::Unwrap }])
+        );
         assert_eq!(class("core::panicking::panic_in_cleanup"), Class::Clean);
         assert_eq!(class("<hashbrown::raw::Fallibility>::alloc_err"), Class::Clean);
-        assert!(matches!(&class("<alloc::string::String as core::clone::Clone>::clone"), Class::Effects(a) if matches!(a[0], Effect::Alloc { .. })));
+        assert!(
+            matches!(&class("<alloc::string::String as core::clone::Clone>::clone"), Class::Effects(a) if matches!(a[0], Effect::Alloc { .. }))
+        );
         assert_eq!(class("<alloc::raw_vec::RawVecInner>::deallocate"), Class::Clean);
-        assert!(matches!(&class("<alloc::raw_vec::RawVecInner>::grow_amortized"), Class::Effects(u) if matches!(u[0], Effect::Alloc { .. })));
+        assert!(
+            matches!(&class("<alloc::raw_vec::RawVecInner>::grow_amortized"), Class::Effects(u) if matches!(u[0], Effect::Alloc { .. }))
+        );
         assert_eq!(class("llvm.memcpy.p0.p0.i64"), Class::Clean);
         let Class::Effects(env) = class("std::env::_var") else { panic!() };
         assert_eq!(env.len(), 2);
@@ -432,7 +530,10 @@ mod tests {
         let w = |what: &str| Class::Effects(vec![Effect::Wait { what: what.into() }]);
         assert_eq!(class_of_function("<std::sync::mpsc::Receiver<u32>>::recv"), w("channel receive"));
         assert_eq!(class_of_function("<std::sync::poison::condvar::Condvar>::wait::<u32>"), w("condition variable"));
-        assert_eq!(class_of_function("<std::sync::once_lock::OnceLock<u8>>::initialize::<_>"), w("one-time initialisation"));
+        assert_eq!(
+            class_of_function("<std::sync::once_lock::OnceLock<u8>>::initialize::<_>"),
+            w("one-time initialisation")
+        );
         assert_eq!(class_of_function("<std::thread::JoinHandle<()>>::join"), w("joins a thread"));
     }
 }

@@ -34,7 +34,9 @@ fn index(app: &App, cur: &Current, rev: Rev) -> ApiResult<Option<Arc<CodeIndex>>
     let Some(backend) = app.opts.backend.as_deref() else { return Ok(None) };
     let slot = &cur.indexes[rev as usize];
     let built = slot.get_or_init(|| {
-        impact::index(&cur.repo, cur.commit(rev), backend, &app.cache).map(|i| i.map(Arc::new)).map_err(|e| format!("{e:#}"))
+        impact::index(&cur.repo, cur.commit(rev), backend, &app.cache)
+            .map(|i| i.map(Arc::new))
+            .map_err(|e| format!("{e:#}"))
     });
     built.clone().map_err(|e| ApiError::Internal(eyre::eyre!("building the index: {e}")))
 }
@@ -156,7 +158,11 @@ fn resolve(ix: &CodeIndex, path: &str, line: usize, name: &str) -> DefinitionOut
         Answer::Value { path, name } => {
             let targets: Vec<ItemOut> =
                 ix.items.iter().filter(|i| &i.path == path && &i.name == name).map(ItemOut::from).collect();
-            if targets.is_empty() { by_name(None) } else { DefinitionOut { found: Found::Exact, why: None, targets, truncated: false } }
+            if targets.is_empty() {
+                by_name(None)
+            } else {
+                DefinitionOut { found: Found::Exact, why: None, targets, truncated: false }
+            }
         }
         Answer::External => DefinitionOut { found: Found::External, why: None, targets: Vec::new(), truncated: false },
         Answer::Unknown { why } => by_name(Some(why.clone())),
@@ -170,7 +176,15 @@ mod tests {
     use super::*;
 
     fn item(id: &str, name: &str, path: &str) -> IndexItem {
-        IndexItem { id: id.into(), name: name.into(), kind: "function".into(), parent: None, path: path.into(), start: 1, end: 2 }
+        IndexItem {
+            id: id.into(),
+            name: name.into(),
+            kind: "function".into(),
+            parent: None,
+            path: path.into(),
+            start: 1,
+            end: 2,
+        }
     }
 
     fn site(line: usize, name: &str, answer: Answer) -> Site {

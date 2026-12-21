@@ -29,11 +29,8 @@ fn labelled<'a>(changes: &'a [Change], label: &str) -> &'a Change {
 
 #[test]
 fn cfg_flip_is_never_cosmetic() {
-    let c = run(&[edit(
-        "a.rs",
-        "#[cfg(unix)]\nfn f() -> u8 {\n    1\n}\n",
-        "#[cfg(windows)]\nfn f() -> u8 {\n    1\n}\n",
-    )]);
+    let c =
+        run(&[edit("a.rs", "#[cfg(unix)]\nfn f() -> u8 {\n    1\n}\n", "#[cfg(windows)]\nfn f() -> u8 {\n    1\n}\n")]);
     assert!(!c.is_empty());
     assert!(c.iter().all(|c| c.verdict.needs_reading()));
 }

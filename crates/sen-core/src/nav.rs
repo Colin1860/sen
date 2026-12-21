@@ -211,11 +211,28 @@ mod tests {
     use super::*;
 
     fn item(id: &str, path: &str, start: usize, end: usize) -> IndexItem {
-        IndexItem { id: id.into(), name: id.into(), kind: "function".into(), parent: None, path: path.into(), start, end }
+        IndexItem {
+            id: id.into(),
+            name: id.into(),
+            kind: "function".into(),
+            parent: None,
+            path: path.into(),
+            start,
+            end,
+        }
     }
 
     fn site(from: &str, line: usize, name: &str, call: bool, answer: Answer) -> Site {
-        Site { path: "a.rs".into(), line, at: line * 100, len: name.len(), name: name.into(), call, from: Some(from.into()), answer }
+        Site {
+            path: "a.rs".into(),
+            line,
+            at: line * 100,
+            len: name.len(),
+            name: name.into(),
+            call,
+            from: Some(from.into()),
+            answer,
+        }
     }
 
     fn defs(ids: &[&str]) -> Answer {

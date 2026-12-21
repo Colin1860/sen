@@ -92,9 +92,10 @@ impl Graph {
                             }
                         }
                         Callee::Indirect if known::known_indirect(&g.nodes[owner].name) => {}
-                        Callee::Indirect => g.nodes[owner]
-                            .direct
-                            .push((Effect::Unknown { why: "calls through a pointer (dyn, fn pointer or closure)".into() }, line)),
+                        Callee::Indirect => g.nodes[owner].direct.push((
+                            Effect::Unknown { why: "calls through a pointer (dyn, fn pointer or closure)".into() },
+                            line,
+                        )),
                         Callee::Asm(body) => {
                             let b = body.to_ascii_lowercase();
                             if b.contains("svc") || b.contains("syscall") {
@@ -128,7 +129,10 @@ impl Graph {
     /// The key a subprogram's node is stored under.
     fn key_of(m: &Module, sp: u32) -> String {
         match m.subprogram(sp) {
-            Some(s) => s.linkage.clone().unwrap_or_else(|| format!("{}@{}:{}", s.name, s.file.as_deref().unwrap_or(""), s.line)),
+            Some(s) => s
+                .linkage
+                .clone()
+                .unwrap_or_else(|| format!("{}@{}:{}", s.name, s.file.as_deref().unwrap_or(""), s.line)),
             None => format!("!{sp}"),
         }
     }

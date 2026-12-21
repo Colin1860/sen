@@ -67,9 +67,16 @@ pub(crate) struct Location {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Scope {
-    Subprogram { name: String, linkage: Option<String>, file: Option<u32>, line: u32 },
+    Subprogram {
+        name: String,
+        linkage: Option<String>,
+        file: Option<u32>,
+        line: u32,
+    },
     /// A lexical block, or anything else with a parent scope.
-    Nested { parent: u32 },
+    Nested {
+        parent: u32,
+    },
 }
 
 /// A function as debug info describes it.
@@ -231,11 +238,7 @@ impl Block {
 }
 
 fn block_label(line: &str) -> Option<String> {
-    let label = if let Some(q) = line.strip_prefix('"') {
-        q.split('"').next()?
-    } else {
-        &line[..line.find(':')?]
-    };
+    let label = if let Some(q) = line.strip_prefix('"') { q.split('"').next()? } else { &line[..line.find(':')?] };
     (!label.is_empty() && !label.contains(' ')).then(|| label.to_owned())
 }
 
@@ -322,8 +325,9 @@ fn number(s: &str) -> Option<u32> {
 fn field_str(line: &str, key: &str) -> Option<String> {
     let pat = format!("{key}: \"");
     // The key itself, not the end of a longer one (`name` in `linkageName`).
-    let i = line.match_indices(&pat).find(|(i, _)| matches!(line.as_bytes().get(i.wrapping_sub(1)), Some(b'(' | b' ')))?.0
-        + pat.len();
+    let i =
+        line.match_indices(&pat).find(|(i, _)| matches!(line.as_bytes().get(i.wrapping_sub(1)), Some(b'(' | b' ')))?.0
+            + pat.len();
     let mut bytes = Vec::new();
     let mut it = line[i..].bytes();
     while let Some(c) = it.next() {
@@ -364,7 +368,10 @@ fn parse_metadata(line: &str, m: &mut Module, files: &mut HashMap<u32, (String, 
             m.scopes.insert(id, Scope::Nested { parent });
         }
     } else if body.starts_with("!DIFile(") {
-        files.insert(id, (field_str(body, "filename").unwrap_or_default(), field_str(body, "directory").unwrap_or_default()));
+        files.insert(
+            id,
+            (field_str(body, "filename").unwrap_or_default(), field_str(body, "directory").unwrap_or_default()),
+        );
     }
 }
 
@@ -379,7 +386,10 @@ mod tests {
             Some(Callee::Direct("f".into()))
         );
         assert_eq!(call_target("tail call void %f(ptr %x)"), Some(Callee::Indirect));
-        assert_eq!(call_target("call void @llvm.memcpy.p0.p0.i64(ptr %a)"), Some(Callee::Direct("llvm.memcpy.p0.p0.i64".into())));
+        assert_eq!(
+            call_target("call void @llvm.memcpy.p0.p0.i64(ptr %a)"),
+            Some(Callee::Direct("llvm.memcpy.p0.p0.i64".into()))
+        );
     }
 
     const SAMPLE: &str = r#"
@@ -428,13 +438,21 @@ declare void @lock(ptr)
         let labels: Vec<&str> = f.blocks.iter().map(|b| b.label.as_str()).collect();
         assert_eq!(labels, ["start", "bb2", "quoted.label", "cleanup", "done"]);
         assert_eq!(f.blocks[0].next, ["bb2", "quoted.label"]);
-        assert_eq!((f.blocks[1].next.as_slice(), f.blocks[1].unwind.as_slice()), (&["done".to_owned()][..], &["cleanup".to_owned()][..]));
+        assert_eq!(
+            (f.blocks[1].next.as_slice(), f.blocks[1].unwind.as_slice()),
+            (&["done".to_owned()][..], &["cleanup".to_owned()][..])
+        );
         assert!(f.blocks[3].landing && !f.blocks[1].landing);
         assert!(f.blocks[2].returns && !f.blocks[0].returns);
         let calls: Vec<&Callee> = f.blocks.iter().flat_map(|b| &b.insts).filter_map(|i| i.callee.as_ref()).collect();
         assert_eq!(
             calls,
-            [&Callee::Direct("lock".into()), &Callee::Direct("g".into()), &Callee::Indirect, &Callee::Asm("svc #0x80".into())]
+            [
+                &Callee::Direct("lock".into()),
+                &Callee::Direct("g".into()),
+                &Callee::Indirect,
+                &Callee::Asm("svc #0x80".into())
+            ]
         );
         assert!(m.declared.contains("lock"));
         assert_eq!(f.blocks[1].insts[0].dbg, Some(21), "an invoke's location is on its second line");

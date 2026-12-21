@@ -123,7 +123,10 @@ async fn files_stay_inside_the_repository() {
     let open = |path: &str| json!({ "path": path, "line": 1 });
     assert_eq!(call(&app, "POST", "/api/open", Some(open("../x"))).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(call(&app, "POST", "/api/open", Some(open("src/nope.rs"))).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(call(&app, "POST", "/api/open", Some(json!({ "path": "src/a.rs", "line": 0 }))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        call(&app, "POST", "/api/open", Some(json!({ "path": "src/a.rs", "line": 0 }))).await.0,
+        StatusCode::BAD_REQUEST
+    );
 }
 
 #[tokio::test]
@@ -134,7 +137,10 @@ async fn marks_only_for_changes_of_this_review() {
     let app = app(Some(store), Some(cur));
     let (status, _) = call(&app, "POST", "/api/marks", Some(json!({ "id": "nope", "read": true }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(call(&app, "POST", "/api/marks", Some(json!({ "id": id, "read": true }))).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        call(&app, "POST", "/api/marks", Some(json!({ "id": id, "read": true }))).await.0,
+        StatusCode::NO_CONTENT
+    );
     let (_, body) = call(&app, "GET", "/api/marks", None).await;
     assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["read"], json!([id]));
 }
@@ -249,7 +255,10 @@ async fn callers_and_definitions() {
     assert_eq!(v["commits"], 1, "{body}");
 
     assert_eq!(call(&app, "GET", "/api/impact?change=nope", None).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(call(&app, "GET", "/api/definition?rev=head&path=..%2Fx&line=1&name=a", None).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        call(&app, "GET", "/api/definition?rev=head&path=..%2Fx&line=1&name=a", None).await.0,
+        StatusCode::BAD_REQUEST
+    );
 }
 
 #[tokio::test]

@@ -61,7 +61,8 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
     // Lock files and changelogs: one change each, shown whole, whatever the backend says
     // about them.
     for (pair, f) in files.iter().enumerate() {
-        let Some((name, kind)) = [&f.new_path, &f.old_path].into_iter().flatten().find_map(|p| whole_file_kind(p)) else {
+        let Some((name, kind)) = [&f.new_path, &f.old_path].into_iter().flatten().find_map(|p| whole_file_kind(p))
+        else {
             continue;
         };
         let lines: BTreeSet<LineKey> =
@@ -75,8 +76,7 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
         drafts.push(Draft { lines, frames: index.whole_files(pair), verdict, label, keep_whole: true });
     }
 
-    let mut checked: Vec<(&Claim, Verdict)> =
-        claims.iter().filter_map(|c| index.verify(c).map(|v| (c, v))).collect();
+    let mut checked: Vec<(&Claim, Verdict)> = claims.iter().filter_map(|c| index.verify(c).map(|v| (c, v))).collect();
     // Innermost first: a method's own claim wins over its impl block's.
     checked.sort_by_key(|(c, _)| c.before.iter().chain(&c.after).map(|s| s.lines.clone().count()).sum::<usize>());
 
@@ -106,7 +106,13 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
             kind: claim.kind.clone(),
             parent: claim.parent.clone(),
         });
-        drafts.push(Draft { lines, frames: (claim.before.clone(), claim.after.clone()), verdict, label, keep_whole: false });
+        drafts.push(Draft {
+            lines,
+            frames: (claim.before.clone(), claim.after.clone()),
+            verdict,
+            label,
+            keep_whole: false,
+        });
     }
 
     // Leftovers: unexplained, one change per hunk, shown in the whole file.
@@ -121,9 +127,13 @@ pub fn account(files: &[FilePair], claims: &[Claim], grouping: Grouping) -> Vec<
         let trivia = !whole_hunk && index.all_trivia(&lines);
         // Blank and comment lines next to a change that needs reading go with it: the blank
         // line above an added function belongs to that function's change.
-        if trivia && let Some(d) = drafts.iter_mut().find(|d| {
-            d.verdict.needs_reading() && !d.keep_whole && d.lines.iter().any(|k| index.hunk_of.get(k) == Some(&(pair, hunk)))
-        }) {
+        if trivia
+            && let Some(d) = drafts.iter_mut().find(|d| {
+                d.verdict.needs_reading()
+                    && !d.keep_whole
+                    && d.lines.iter().any(|k| index.hunk_of.get(k) == Some(&(pair, hunk)))
+            })
+        {
             d.absorb(lines);
             continue;
         }
@@ -231,7 +241,6 @@ fn edited_in_move(index: &Index, c: &Change) -> Option<crate::model::Hint> {
     Some(crate::model::Hint::EditedInMove { before: runs(&before), after: runs(&after) })
 }
 
-
 /// Name, kind and parent of the item a change belongs to.
 #[derive(Clone)]
 struct Label {
@@ -261,9 +270,10 @@ impl Draft {
                 continue;
             }
             // Lines come in order, so a run of blank lines grows the frame one at a time.
-            let near = frames.iter_mut().filter(|f| &f.path == path).min_by_key(|f| {
-                if l < f.lines.start() { f.lines.start() - l } else { l - f.lines.end() }
-            });
+            let near = frames
+                .iter_mut()
+                .filter(|f| &f.path == path)
+                .min_by_key(|f| if l < f.lines.start() { f.lines.start() - l } else { l - f.lines.end() });
             if let Some(f) = near {
                 f.lines = *l.min(f.lines.start())..=*l.max(f.lines.end());
             }
@@ -408,12 +418,8 @@ impl<'a> Index<'a> {
         let h = &self.hunks[pair][hunk];
         let old: Vec<&str> = before.split_inclusive('\n').collect();
         let new: Vec<&str> = after.split_inclusive('\n').collect();
-        let patched: String = old[..h.before.start]
-            .iter()
-            .chain(&new[h.after.clone()])
-            .chain(&old[h.before.end..])
-            .copied()
-            .collect();
+        let patched: String =
+            old[..h.before.start].iter().chain(&new[h.after.clone()]).chain(&old[h.before.end..]).copied().collect();
         lang.same_file_tokens(before, &patched)
     }
 
@@ -560,8 +566,17 @@ impl<'a> Index<'a> {
 
 /// Dependency lock files, by file name.
 const LOCK_FILES: &[&str] = &[
-    "Cargo.lock", "flake.lock", "poetry.lock", "uv.lock", "Pipfile.lock", "package-lock.json",
-    "yarn.lock", "pnpm-lock.yaml", "Gemfile.lock", "composer.lock", "go.sum",
+    "Cargo.lock",
+    "flake.lock",
+    "poetry.lock",
+    "uv.lock",
+    "Pipfile.lock",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "Gemfile.lock",
+    "composer.lock",
+    "go.sum",
 ];
 
 /// Changelogs, by file name in any case: `CHANGELOG.md`, `NEWS`. Only prose files, so a
@@ -625,12 +640,14 @@ mod tests {
     #[test]
     fn edit_inside_a_move_is_marked() {
         let f1 = pair(
-            Some("a.rs"), Some("a.rs"),
+            Some("a.rs"),
+            Some("a.rs"),
             Some("fn keep() {}\n\nfn mv() {\n    one();\n    two();\n    three();\n}\n"),
             Some("fn keep() {}\n"),
         );
         let f2 = pair(
-            Some("b.rs"), Some("b.rs"),
+            Some("b.rs"),
+            Some("b.rs"),
             Some("fn other() {}\n"),
             Some("fn other() {}\n\nfn mv() {\n    one();\n    TWO();\n    three();\n}\n"),
         );
@@ -639,19 +656,24 @@ mod tests {
         let moved = c.iter().find(|c| c.verdict == Verdict::MovedEdited).expect("moved and edited");
         assert_eq!(
             moved.hints,
-            [crate::model::Hint::EditedInMove { before: vec![Lines { start: 5, end: 5 }], after: vec![Lines { start: 5, end: 5 }] }]
+            [crate::model::Hint::EditedInMove {
+                before: vec![Lines { start: 5, end: 5 }],
+                after: vec![Lines { start: 5, end: 5 }]
+            }]
         );
     }
 
     #[test]
     fn moved_function_across_files_is_moved_with_import_caveat() {
         let f1 = pair(
-            Some("a.rs"), Some("a.rs"),
+            Some("a.rs"),
+            Some("a.rs"),
             Some("use std::time::Instant;\n\nfn keep() {}\n\nfn mv() {\n    Instant::now();\n}\n"),
             Some("use std::time::Instant;\n\nfn keep() {}\n"),
         );
         let f2 = pair(
-            Some("b.rs"), Some("b.rs"),
+            Some("b.rs"),
+            Some("b.rs"),
             Some("fn other() {}\n"),
             Some("use tokio::time::Instant;\n\nfn other() {}\n\nfn mv() {\n    Instant::now();\n}\n"),
         );
@@ -670,7 +692,12 @@ mod tests {
 
     #[test]
     fn reflow_is_cosmetic() {
-        let f = pair(Some("a.rs"), Some("a.rs"), Some("fn f(a: u8, b: u8) {}\n"), Some("fn f(\n    a: u8,\n    b: u8,\n) {}\n"));
+        let f = pair(
+            Some("a.rs"),
+            Some("a.rs"),
+            Some("fn f(a: u8, b: u8) {}\n"),
+            Some("fn f(\n    a: u8,\n    b: u8,\n) {}\n"),
+        );
         let claims = [claim(vec![span("a.rs", 1..=1)], vec![span("a.rs", 1..=4)], Relation::Edited)];
         let c = account(&[f], &claims, Grouping::Item);
         assert_eq!(c.len(), 1);
@@ -688,7 +715,12 @@ mod tests {
 
     #[test]
     fn moved_closing_brace_is_not_a_move() {
-        let f = pair(Some("a.rs"), Some("a.rs"), Some("fn f() {\n    a();\n}\nb();\n"), Some("fn f() {\n    a();\nb();\n}\n"));
+        let f = pair(
+            Some("a.rs"),
+            Some("a.rs"),
+            Some("fn f() {\n    a();\n}\nb();\n"),
+            Some("fn f() {\n    a();\nb();\n}\n"),
+        );
         let claims = [claim(vec![span("a.rs", 3..=3)], vec![span("a.rs", 4..=4)], Relation::Moved)];
         let c = account(&[f], &claims, Grouping::Item);
         assert!(c.iter().all(|c| c.verdict.needs_reading()));
@@ -696,7 +728,12 @@ mod tests {
 
     #[test]
     fn blank_and_comment_lines_outside_items_are_cosmetic() {
-        let f = pair(Some("a.rs"), Some("a.rs"), Some("fn a() {}\nfn b() {}\n"), Some("fn a() {}\n\n// b does nothing\nfn b() {}\n"));
+        let f = pair(
+            Some("a.rs"),
+            Some("a.rs"),
+            Some("fn a() {}\nfn b() {}\n"),
+            Some("fn a() {}\n\n// b does nothing\nfn b() {}\n"),
+        );
         let c = account(&[f], &[], Grouping::Item);
         assert_eq!(c.len(), 1);
         assert!(matches!(c[0].verdict, Verdict::Cosmetic { .. }));

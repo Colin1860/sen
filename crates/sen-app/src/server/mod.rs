@@ -121,11 +121,7 @@ pub struct Startup {
 impl App {
     /// The review on screen, or 404.
     fn current(&self) -> ApiResult<Arc<Current>> {
-        self.current
-            .read()
-            .ok()
-            .and_then(|c| c.clone())
-            .ok_or_else(|| ApiError::NotFound("no review is open".into()))
+        self.current.read().ok().and_then(|c| c.clone()).ok_or_else(|| ApiError::NotFound("no review is open".into()))
     }
 
     fn set_current(&self, c: Current) -> Result<()> {

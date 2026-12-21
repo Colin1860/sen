@@ -91,9 +91,10 @@ async fn list(State(app): State<Arc<App>>) -> ApiResult<Json<NoteList>> {
             .notes(review)?
             .into_iter()
             .map(|n| NoteItem {
-                place: n.anchor.as_ref().map(|a| {
-                    place(a, &AtCommit { repo: &cur.repo, commit: cur.side_commit(a.side), backend })
-                }),
+                place: n
+                    .anchor
+                    .as_ref()
+                    .map(|a| place(a, &AtCommit { repo: &cur.repo, commit: cur.side_commit(a.side), backend })),
                 id: n.id,
                 body: n.body,
                 state: n.state.as_str(),

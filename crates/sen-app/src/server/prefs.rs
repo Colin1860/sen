@@ -40,9 +40,10 @@ async fn read() -> Json<Prefs> {
 }
 
 async fn write(Json(prefs): Json<Prefs>) -> ApiResult<StatusCode> {
-    let valid = prefs.theme.as_deref().is_none_or(|t| {
-        !t.is_empty() && t.len() <= 32 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-    });
+    let valid = prefs
+        .theme
+        .as_deref()
+        .is_none_or(|t| !t.is_empty() && t.len() <= 32 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
     if !valid {
         return Err(ApiError::bad("bad theme name"));
     }

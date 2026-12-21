@@ -148,11 +148,8 @@ pub fn check_imports(
     let ia = Imports::of_file(file_after.0, file_after.1)?;
     let toks = tokens(item_before)?;
     let local = RenameScope::of(item_before).unwrap_or_default();
-    let used: BTreeSet<&str> = toks
-        .toks
-        .iter()
-        .filter_map(|t| if let Tok::Ident(s) = t { Some(s.as_str()) } else { None })
-        .collect();
+    let used: BTreeSet<&str> =
+        toks.toks.iter().filter_map(|t| if let Tok::Ident(s) = t { Some(s.as_str()) } else { None }).collect();
     let renamed: BTreeMap<&str, &str> = renames.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     let mut check = ImportCheck::default();
     for name in &used {
@@ -243,7 +240,8 @@ mod tests {
     fn same_path_in_another_crate_is_different() {
         let item = "fn f(t: Tiles) {}";
         let old = format!("use crate::cache::Tiles;\n{item}");
-        let c = check_imports(item, (&old, "crates/a/src/x.rs".as_ref()), (&old, "crates/b/src/x.rs".as_ref()), &[]).unwrap();
+        let c = check_imports(item, (&old, "crates/a/src/x.rs".as_ref()), (&old, "crates/b/src/x.rs".as_ref()), &[])
+            .unwrap();
         assert_eq!(c.changed.len(), 1);
     }
 

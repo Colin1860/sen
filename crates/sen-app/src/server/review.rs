@@ -44,7 +44,9 @@ async fn file(State(app): State<Arc<App>>, Query(q): Query<FileQuery>) -> ApiRes
         .await?
         .ok_or_else(|| ApiError::not_found("no such file at that commit"))?;
     match String::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response()),
+        Ok(text) if !text.contains('\0') => {
+            Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
+        }
         _ => Ok((axum::http::StatusCode::UNSUPPORTED_MEDIA_TYPE, "binary file").into_response()),
     }
 }

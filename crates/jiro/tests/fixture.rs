@@ -5,8 +5,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use jiro::graph::{Graph, Site};
-use jiro::ir::Module;
 use jiro::held::{self, Held};
+use jiro::ir::Module;
 use jiro::known::Effect;
 
 struct Built {
@@ -90,7 +90,11 @@ fn plain_function_does_nothing() {
 fn locks_with_their_type() {
     assert_eq!(kinds(&sites("takes_a")), ["lock Mutex<u32>", "panic Poisoned"]);
     assert!(kinds(&sites("tries")).contains(&"lock Mutex<u32> try".to_owned()));
-    assert!(kinds(&sites("reads")).contains(&"lock RwLock read<alloc::string::String>".to_owned()), "{:?}", kinds(&sites("reads")));
+    assert!(
+        kinds(&sites("reads")).contains(&"lock RwLock read<alloc::string::String>".to_owned()),
+        "{:?}",
+        kinds(&sites("reads"))
+    );
 }
 
 #[test]
@@ -146,7 +150,11 @@ fn nothing_under_a_lock_released_early() {
     assert!(!kinds(&h[0].under).iter().any(|k| k.starts_with("syscall")), "{:?}", kinds(&h[0].under));
     let line = |n: u32| built().source.lines().nth(n as usize - 1).unwrap().to_owned();
     assert!(line(h[0].line).contains("lock()"), "{}", line(h[0].line));
-    assert!(h[0].until.iter().any(|&u| line(u).contains("drop(g)")), "{:?}", h[0].until.iter().map(|&u| line(u)).collect::<Vec<_>>());
+    assert!(
+        h[0].until.iter().any(|&u| line(u).contains("drop(g)")),
+        "{:?}",
+        h[0].until.iter().map(|&u| line(u)).collect::<Vec<_>>()
+    );
 }
 
 #[test]

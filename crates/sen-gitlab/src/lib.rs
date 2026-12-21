@@ -129,7 +129,12 @@ pub fn fetch(url: &MrUrl) -> Result<MergeRequest> {
             bail!("GitLab at {} did not accept the token (401). It needs the read_api scope.", url.host)
         }
         s @ (401 | 403) => bail!("{} on {} cannot be read ({s}).{hint}", url.project, url.host),
-        404 => bail!("GitLab at {} has no merge request !{} in {} that can be seen (404).{hint}", url.host, url.iid, url.project),
+        404 => bail!(
+            "GitLab at {} has no merge request !{} in {} that can be seen (404).{hint}",
+            url.host,
+            url.iid,
+            url.project
+        ),
         s => bail!("GitLab at {} answered {s} for !{}.", url.host, url.iid),
     }
     let mr: ApiMr = res.body_mut().read_json().wrap_err("reading GitLab's answer")?;

@@ -333,7 +333,14 @@ impl Store {
                     }),
                     None => None,
                 };
-                Ok(Note { id: r.get(0)?, body: r.get(1)?, state: r.get(2)?, created: r.get(3)?, updated: r.get(4)?, anchor })
+                Ok(Note {
+                    id: r.get(0)?,
+                    body: r.get(1)?,
+                    state: r.get(2)?,
+                    created: r.get(3)?,
+                    updated: r.get(4)?,
+                    anchor,
+                })
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(notes)
@@ -427,7 +434,17 @@ mod tests {
     use super::*;
 
     fn opened<'a>(key: &'a str, head: &'a str, total: usize) -> Opened<'a> {
-        Opened { key, kind: ReviewKind::Range, target: "a..b", title: "t", repo: "/r", url: None, base: "b", head, total }
+        Opened {
+            key,
+            kind: ReviewKind::Range,
+            target: "a..b",
+            title: "t",
+            repo: "/r",
+            url: None,
+            base: "b",
+            head,
+            total,
+        }
     }
 
     #[test]
@@ -508,7 +525,10 @@ mod tests {
         let s = Store::open(&path).unwrap();
         let targets: Vec<(ReviewKind, String)> = s.reviews().unwrap().into_iter().map(|r| (r.kind, r.target)).collect();
         assert!(targets.contains(&(ReviewKind::Range, "main...topic".into())), "{targets:?}");
-        assert!(targets.contains(&(ReviewKind::Mr, "https://gitlab.example/g/p/-/merge_requests/3".into())), "{targets:?}");
+        assert!(
+            targets.contains(&(ReviewKind::Mr, "https://gitlab.example/g/p/-/merge_requests/3".into())),
+            "{targets:?}"
+        );
     }
 
     #[test]

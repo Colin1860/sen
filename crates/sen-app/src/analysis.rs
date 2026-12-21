@@ -105,12 +105,7 @@ fn load_pairs(repo: &Repo, raw: &[RawChange]) -> Result<(Vec<FilePair>, Vec<Skip
         }
         wanted.push(c);
     }
-    let oids: Vec<String> = wanted
-        .iter()
-        .flat_map(|c| [&c.old, &c.new])
-        .flatten()
-        .map(|e| e.oid.clone())
-        .collect();
+    let oids: Vec<String> = wanted.iter().flat_map(|c| [&c.old, &c.new]).flatten().map(|e| e.oid.clone()).collect();
     let mut blobs = repo.blobs(&oids)?.into_iter();
     let mut pairs = Vec::new();
     for c in wanted {

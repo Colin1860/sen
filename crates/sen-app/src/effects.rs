@@ -29,8 +29,19 @@ const TREES_MAX_AGE: Duration = Duration::from_secs(86_400);
 
 /// Environment passed to the build: what cargo and rustup need, and nothing else, so no
 /// token or credential reaches the MR's build scripts.
-const KEEP_ENV: &[&str] =
-    &["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "RUSTUP_HOME", "CARGO_HOME", "SDKROOT", "DEVELOPER_DIR"];
+const KEEP_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "RUSTUP_HOME",
+    "CARGO_HOME",
+    "SDKROOT",
+    "DEVELOPER_DIR",
+];
 
 /// One compiled target of one version.
 pub struct Built {
@@ -47,7 +58,14 @@ pub enum Outcome {
 
 /// Exports `commit`, builds the targets of the packages that hold `paths`, and analyses
 /// them. `step` reports progress.
-pub fn build(repo: &Repo, commit: &Oid, paths: &[PathBuf], cache: &Path, online: bool, step: &dyn Fn(String)) -> Result<Outcome> {
+pub fn build(
+    repo: &Repo,
+    commit: &Oid,
+    paths: &[PathBuf],
+    cache: &Path,
+    online: bool,
+    step: &dyn Fn(String),
+) -> Result<Outcome> {
     let trees = cache.join("trees");
     std::fs::create_dir_all(&trees)?;
     let dir = trees.join(format!("{}-{}", &commit[..commit.len().min(12)], std::process::id()));
@@ -104,7 +122,11 @@ pub fn build(repo: &Repo, commit: &Oid, paths: &[PathBuf], cache: &Path, online:
             step(format!("Analysing {} ({})", pkg.name, target.describe()));
             let text = std::fs::read_to_string(&ll).wrap_err("reading the compiler output")?;
             let _ = std::fs::remove_file(&ll);
-            out.push(Built { package: pkg.name.clone(), target: target.describe(), analysis: Analysis::new(&text, &dir) });
+            out.push(Built {
+                package: pkg.name.clone(),
+                target: target.describe(),
+                analysis: Analysis::new(&text, &dir),
+            });
         }
     }
     Ok(Outcome::Done(out))
@@ -209,12 +231,10 @@ fn package_of(root: &Path, path: &Path) -> Result<Option<Package>> {
         }
         let meta: serde_json::Value = serde_json::from_slice(&o.stdout)?;
         let manifest = manifest.canonicalize()?;
-        let Some(pkg) = meta["packages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|p| p["manifest_path"].as_str().map(PathBuf::from).and_then(|m| m.canonicalize().ok()).as_ref() == Some(&manifest))
-        else {
+        let Some(pkg) = meta["packages"].as_array().into_iter().flatten().find(|p| {
+            p["manifest_path"].as_str().map(PathBuf::from).and_then(|m| m.canonicalize().ok()).as_ref()
+                == Some(&manifest)
+        }) else {
             // A workspace manifest without a package: keep looking up? No: the file is
             // not in a package.
             return Ok(None);
@@ -238,7 +258,9 @@ fn package_of(root: &Path, path: &Path) -> Result<Option<Package>> {
 /// in use by this process.
 pub fn prune(cache: &Path) {
     let now = SystemTime::now();
-    let age = |p: &Path| p.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).unwrap_or_default();
+    let age = |p: &Path| {
+        p.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).unwrap_or_default()
+    };
     let mine = format!("-{}", std::process::id());
     for e in std::fs::read_dir(cache.join("trees")).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -359,10 +381,17 @@ pub fn compare(change: &Change, base: &[Built], head: &[Built]) -> ChangeEffects
     let mut rows: BTreeMap<Effect, Row> = BTreeMap::new();
     for (k, s) in [(0, &before), (1, &after)] {
         // A poisoned lock is part of taking the lock: shown with it, not on its own.
-        for site in s.iter().flat_map(|s| &s.sites).filter(|s| !matches!(s.effect, Effect::Panic { cause: jiro::PanicCause::Poisoned })) {
-            let row = rows
-                .entry(site.effect.clone())
-                .or_insert_with(|| Row { effect: site.effect.clone(), status: Status::Kept, before: vec![], after: vec![] });
+        for site in s
+            .iter()
+            .flat_map(|s| &s.sites)
+            .filter(|s| !matches!(s.effect, Effect::Panic { cause: jiro::PanicCause::Poisoned }))
+        {
+            let row = rows.entry(site.effect.clone()).or_insert_with(|| Row {
+                effect: site.effect.clone(),
+                status: Status::Kept,
+                before: vec![],
+                after: vec![],
+            });
             if k == 0 { row.before.push(site.clone()) } else { row.after.push(site.clone()) }
         }
     }
@@ -444,7 +473,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let d = tmp.path().join("repo");
         std::fs::create_dir_all(d.join("src")).unwrap();
-        std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n").unwrap();
+        std::fs::write(
+            d.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+        )
+        .unwrap();
         std::fs::write(d.join("src/lib.rs"), BEFORE).unwrap();
         git(&d, &["init", "-q"]);
         git(&d, &["add", "."]);

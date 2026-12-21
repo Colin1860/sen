@@ -109,7 +109,14 @@ pub struct ItemOut {
 
 impl From<&IndexItem> for ItemOut {
     fn from(i: &IndexItem) -> Self {
-        ItemOut { name: i.name.clone(), kind: i.kind.clone(), parent: i.parent.clone(), path: i.path.clone(), start: i.start, end: i.end }
+        ItemOut {
+            name: i.name.clone(),
+            kind: i.kind.clone(),
+            parent: i.parent.clone(),
+            path: i.path.clone(),
+            start: i.start,
+            end: i.end,
+        }
     }
 }
 
@@ -245,7 +252,14 @@ const CHURN_LIMIT: usize = 200;
 /// Commits on `base` since `since` that changed the item `name` (`kind`, `parent`) in
 /// `path`: present after the commit, and absent or different before it. Renames of the
 /// file are not followed.
-pub fn churn(repo: &Repo, base: &Oid, path: &Path, item: (&str, &str, Option<&str>), since: i64, backend: &dyn Backend) -> Result<Churn> {
+pub fn churn(
+    repo: &Repo,
+    base: &Oid,
+    path: &Path,
+    item: (&str, &str, Option<&str>),
+    since: i64,
+    backend: &dyn Backend,
+) -> Result<Churn> {
     let path_str = path.to_str().ok_or_else(|| eyre::eyre!("path is not UTF-8"))?;
     let history = repo.history(base, path, since, CHURN_LIMIT + 1)?;
     let truncated = history.len() > CHURN_LIMIT;
@@ -283,7 +297,15 @@ mod tests {
     use sen_core::{Lines, Verdict};
 
     fn item(id: &str, start: usize, end: usize) -> IndexItem {
-        IndexItem { id: id.into(), name: id.into(), kind: "function".into(), parent: None, path: "a.rs".into(), start, end }
+        IndexItem {
+            id: id.into(),
+            name: id.into(),
+            kind: "function".into(),
+            parent: None,
+            path: "a.rs".into(),
+            start,
+            end,
+        }
     }
 
     fn call(from: &str, line: usize, to: &str) -> Site {
@@ -335,7 +357,11 @@ mod tests {
 
     #[test]
     fn deleted_item_shows_who_used_it() {
-        let before = CodeIndex { items: vec![item("f", 1, 3), item("g", 5, 7)], sites: vec![call("g", 6, "f")], ..Default::default() };
+        let before = CodeIndex {
+            items: vec![item("f", 1, 3), item("g", 5, 7)],
+            sites: vec![call("g", 6, "f")],
+            ..Default::default()
+        };
         let c = change("f", Some(Lines { start: 1, end: 3 }), None);
         let i = impact(&c, Some(&before), Some(&CodeIndex::default())).unwrap();
         assert!(i.after.is_none());
