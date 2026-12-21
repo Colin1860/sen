@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">sen: a small train crossing a calm evening sea under a moon marked 千</title>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2B2557"/>
+      <stop offset="0.45" stop-color="#5E4482"/>
+      <stop offset="0.8" stop-color="#E7977A"/>
+      <stop offset="1" stop-color="#FBCB8F"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3F7A9B"/>
+      <stop offset="1" stop-color="#1B3A57"/>
+    </linearGradient>
+    <clipPath id="tile"><rect width="512" height="512" rx="116"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="340" fill="url(#sky)"/>
+    <!-- Moon with 千 -->
+    <circle cx="256" cy="168" r="122" fill="#FFE7B8" opacity="0.16"/>
+    <circle cx="256" cy="168" r="92" fill="#FFF3DA"/>
+    <circle cx="256" cy="168" r="92" fill="none" stroke="#FFE2A8" stroke-width="6" opacity="0.6"/>
+    <g fill="none" stroke="#2B2557" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M298 112 C 280 124 254 132 222 136" stroke-width="15"/>
+      <path d="M198 176 C 232 172 278 171 316 173" stroke-width="15"/>
+      <path d="M257 134 C 258 170 257 200 254 232" stroke-width="16"/>
+    </g>
+    <!-- A far island -->
+    <path d="M38 340 C 70 316 104 312 132 324 C 146 318 160 320 170 340 Z" fill="#45406E" opacity="0.8"/>
+    <!-- Sea -->
+    <rect y="338" width="512" height="174" fill="url(#sea)"/>
+    <!-- Rails just under the water -->
+    <path d="M0 352 H512" stroke="#8DB9CF" stroke-width="3" opacity="0.7"/>
+    <g fill="#8DB9CF" opacity="0.55">
+      <rect x="40" y="352" width="4" height="10"/><rect x="120" y="352" width="4" height="10"/>
+      <rect x="200" y="352" width="4" height="10"/><rect x="280" y="352" width="4" height="10"/>
+      <rect x="360" y="352" width="4" height="10"/><rect x="440" y="352" width="4" height="10"/>
+    </g>
+    <!-- Moon's path on the water -->
+    <g fill="#FFE9C2" opacity="0.75">
+      <rect x="226" y="378" width="60" height="5" rx="2.5"/>
+      <rect x="238" y="398" width="36" height="4" rx="2"/>
+      <rect x="216" y="418" width="80" height="4" rx="2" opacity="0.7"/>
+      <rect x="244" y="440" width="24" height="3" rx="1.5" opacity="0.6"/>
+    </g>
+    <!-- Train: two cars -->
+    <g>
+      <rect x="136" y="294" width="118" height="52" rx="14" fill="#B8432F"/>
+      <rect x="262" y="294" width="118" height="52" rx="14" fill="#B8432F"/>
+      <rect x="136" y="294" width="118" height="12" rx="6" fill="#D9644D"/>
+      <rect x="262" y="294" width="118" height="12" rx="6" fill="#D9644D"/>
+      <g fill="#FFD36B">
+        <rect x="150" y="314" width="20" height="16" rx="3"/><rect x="178" y="314" width="20" height="16" rx="3"/>
+        <rect x="206" y="314" width="20" height="16" rx="3"/><rect x="232" y="314" width="12" height="16" rx="3"/>
+        <rect x="276" y="314" width="20" height="16" rx="3"/><rect x="304" y="314" width="20" height="16" rx="3"/>
+        <rect x="332" y="314" width="20" height="16" rx="3"/><rect x="358" y="314" width="12" height="16" rx="3"/>
+      </g>
+      <rect x="252" y="320" width="12" height="6" fill="#7E2A1E"/>
+    </g>
+    <!-- Its reflection -->
+    <g opacity="0.28">
+      <rect x="140" y="356" width="110" height="26" rx="10" fill="#B8432F"/>
+      <rect x="266" y="356" width="110" height="26" rx="10" fill="#B8432F"/>
+    </g>
+  </g>
+</svg>
