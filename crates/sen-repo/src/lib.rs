@@ -99,8 +99,55 @@ impl Repo {
 
     /// Reads many blobs with one `git cat-file --batch`. Results are in the order of `oids`.
     pub fn blobs(&self, oids: &[Oid]) -> Result<Vec<Vec<u8>>> {
+        let mut blobs = Vec::with_capacity(oids.len());
+        self.each_blob(oids, |_, b| {
+            blobs.push(b);
+            Ok(())
+        })?;
+        Ok(blobs)
+    }
+
+    /// Writes the regular files of a commit below `dir`, which must not exist yet.
+    /// Symlinks and submodules are left out, so nothing can be written outside `dir`.
+    pub fn export(&self, commit: &Oid, dir: &Path) -> Result<()> {
+        ensure!(!dir.exists(), "{} already exists", dir.display());
+        std::fs::create_dir_all(dir)?;
+        let out = self.git(&["ls-tree", "-r", "-z", "--full-tree", "--end-of-options", commit])?;
+        let mut files: Vec<(PathBuf, Oid, bool)> = Vec::new();
+        for entry in out.split(|&b| b == 0).filter(|e| !e.is_empty()) {
+            let Some(tab) = entry.iter().position(|&b| b == b'\t') else { continue };
+            let meta = String::from_utf8_lossy(&entry[..tab]);
+            let parts: Vec<&str> = meta.split(' ').collect();
+            let path = path_from_bytes(&entry[tab + 1..]);
+            // Git never stores `..` or absolute paths, but the check is cheap.
+            if !path.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+                continue;
+            }
+            if let [mode, "blob", oid] = parts.as_slice()
+                && (*mode == "100644" || *mode == "100755")
+            {
+                files.push((path, (*oid).to_owned(), *mode == "100755"));
+            }
+        }
+        let oids: Vec<Oid> = files.iter().map(|(_, o, _)| o.clone()).collect();
+        self.each_blob(&oids, |i, bytes| {
+            let (path, _, exec) = &files[i];
+            let to = dir.join(path);
+            std::fs::create_dir_all(to.parent().expect("inside dir"))?;
+            std::fs::write(&to, bytes)?;
+            #[cfg(unix)]
+            if *exec {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o755))?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Streams blobs through one `git cat-file --batch`, in the order of `oids`.
+    fn each_blob(&self, oids: &[Oid], mut f: impl FnMut(usize, Vec<u8>) -> Result<()>) -> Result<()> {
         if oids.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
         let mut child = self
             .command(&["cat-file", "--batch"])
@@ -114,8 +161,7 @@ impl Repo {
         // Write from a thread: git starts answering before it has read everything.
         let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
         let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
-        let mut blobs = Vec::with_capacity(oids.len());
-        for oid in oids {
+        for (i, oid) in oids.iter().enumerate() {
             let mut header = String::new();
             stdout.read_line(&mut header)?;
             let parts: Vec<&str> = header.trim_end().split(' ').collect();
@@ -125,7 +171,7 @@ impl Repo {
                     let mut buf = vec![0; size + 1]; // content and a trailing newline
                     stdout.read_exact(&mut buf)?;
                     buf.pop();
-                    blobs.push(buf);
+                    f(i, buf)?;
                 }
                 _ => bail!("git cat-file: unexpected answer for {oid}: {}", header.trim_end()),
             }
@@ -133,7 +179,7 @@ impl Repo {
         writer.join().expect("writer thread")?;
         let status = child.wait()?;
         ensure!(status.success(), "git cat-file failed: {status}");
-        Ok(blobs)
+        Ok(())
     }
 
     /// A file's content at a commit. `None` if the path does not exist there or is not a file.

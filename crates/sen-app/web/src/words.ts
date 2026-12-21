@@ -1,5 +1,5 @@
 // How changes are described. Facts stay plain; whimsy lives elsewhere.
-import type { Caveat, Change, Churn, Evidence, How, Region } from './api';
+import type { Caveat, Change, Churn, Effect, Evidence, How, PanicCause, Region } from './api';
 
 export type Group = 'changelog' | 'reading' | 'movedChanged' | 'imports' | 'ci' | 'moved' | 'looks';
 
@@ -264,3 +264,57 @@ export const HOW_WORD: Record<How, string> = {
   mentions: 'names it',
   possibly: 'calls something of this name',
 };
+
+// Effects.
+
+const PANIC_WORD: Record<PanicCause, string> = {
+  bounds: 'index out of bounds',
+  unwrap: 'unwrap or expect fails',
+  poisoned: 'lock poisoned',
+  arithmetic: 'overflow or division by zero',
+  explicit: 'panic!, assert! or unreachable!',
+};
+
+/** The kind of an effect, as a short word for a tag. */
+export const EFFECT_KIND: Record<Effect['kind'], string> = {
+  lock: 'Lock',
+  wait: 'Waits',
+  syscall: 'System call',
+  panic: 'Can panic',
+  alloc: 'Allocates',
+  unknown: 'Cannot tell',
+};
+
+/** Type and function paths without their modules: `HashMap<u32, String>`. */
+export const shortType = (t: string) => t.replace(/\b[a-z_][a-z0-9_]*::/g, '');
+
+/** What an effect is, in a few words. */
+export function effectText(e: Effect): string {
+  switch (e.kind) {
+    case 'lock':
+      return `${e.primitive}${e.of ? `<${shortType(e.of)}>` : ''}${e.blocking ? '' : ', try only'}`;
+    case 'wait':
+      return e.what;
+    case 'syscall':
+      return e.what;
+    case 'panic':
+      return PANIC_WORD[e.cause];
+    case 'alloc':
+      return e.what;
+    case 'unknown':
+      return e.why;
+  }
+}
+
+/** A long function path, shortened to its last two segments outside generics. */
+export function shortFn(name: string): string {
+  let depth = 0;
+  const cut: number[] = [];
+  for (let i = 0; i < name.length - 1; i++) {
+    const c = name[i];
+    if (c === '<') depth++;
+    else if (c === '>') depth--;
+    else if (depth === 0 && c === ':' && name[i + 1] === ':') cut.push(i);
+  }
+  return cut.length > 1 ? name.slice(cut[cut.length - 2] + 2) : name;
+}

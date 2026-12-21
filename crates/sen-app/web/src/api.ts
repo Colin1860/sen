@@ -214,3 +214,51 @@ export type Definition = {
 };
 export const definition = (rev: Rev, path: string, line: number, name: string) =>
   readJson<Definition>('definition', { rev, path, line: String(line), name });
+
+// Effects (built on request, once per review).
+
+export type PanicCause = 'bounds' | 'unwrap' | 'poisoned' | 'arithmetic' | 'explicit';
+export type Effect =
+  | { kind: 'lock'; primitive: string; of: string | null; blocking: boolean }
+  | { kind: 'wait'; what: string }
+  | { kind: 'syscall'; what: string }
+  | { kind: 'panic'; cause: PanicCause }
+  | { kind: 'alloc'; what: string }
+  | { kind: 'unknown'; why: string };
+export type Site = { effect: Effect; line: number; via: string[] };
+export type Held = { lock: Effect; line: number; released: boolean; under: Site[] };
+export type FxStatus = 'kept' | 'new' | 'gone';
+export type FxRow = { effect: Effect; status: FxStatus; before: Site[]; after: Site[] };
+export type HeldRow = {
+  lock: string;
+  status: FxStatus;
+  before: Held | null;
+  after: Held | null;
+  added: Effect[];
+  removed: Effect[];
+};
+export type ChangeEffects = { compiled: [boolean | null, boolean | null]; rows: FxRow[]; held: HeldRow[] };
+export type Order = { first: string; second: string; function: string; file: string | null; line: number };
+export type NewIn = { change: string; effects: Effect[] };
+export type Overview = {
+  new: NewIn[];
+  gone: NewIn[];
+  under_locks: NewIn[];
+  conflicts: [Order, Order][];
+  compared: number;
+  not_compiled: number;
+  built: string[];
+};
+export type EffectsState =
+  | { state: 'idle'; rust: boolean }
+  | { state: 'running'; steps: string[] }
+  | { state: 'needs_network'; message: string }
+  | { state: 'failed'; message: string }
+  | { state: 'done'; overview: Overview };
+
+export const effectsStatus = () => readJson<EffectsState>('effects/status');
+export async function buildEffects(online: boolean): Promise<EffectsState | string> {
+  const res = await request('POST', 'effects/build', { online });
+  return res.ok ? res.json() : (await res.text()) || `${res.status}`;
+}
+export const changeEffects = (change: string) => readJson<ChangeEffects | null>('effects', { change });

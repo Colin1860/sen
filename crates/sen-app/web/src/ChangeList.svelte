@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { Change, Report } from './api';
+  import EffectsPanel from './EffectsPanel.svelte';
+  import { follow } from './effects.svelte';
   import { GROUPS } from './review';
   import { fileName, groupOf, groupTitles, lifecycle, name, tagOf, subtitle, type Group } from './words';
 
@@ -17,9 +19,11 @@
   /** Items the change takes away or adds, counted. */
   const removed = $derived(report.changes.filter((c) => lifecycle(c) === 'removed').length);
   const added = $derived(report.changes.filter((c) => lifecycle(c) === 'new').length);
+  $effect(() => follow(`${report.base}..${report.head}`));
 </script>
 
 <aside>
+  <EffectsPanel {report} {onselect} />
   {#if removed || added}
     <p class="tally">
       {#if removed}<span class="tag removed">{removed} removed</span>{/if}

@@ -1,0 +1,14 @@
+[package]
+name = "jiro"
+description = "Effects of Rust functions (locks, waits, system calls, panics, allocations) from optimised LLVM IR."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+eyre.workspace = true
+rustc-demangle = "0.1.28"
+serde.workspace = true
+
+[dev-dependencies]

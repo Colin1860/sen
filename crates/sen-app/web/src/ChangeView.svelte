@@ -1,6 +1,7 @@
 <script lang="ts">
   import { churn, type Change, type Checkout, type Churn, type NoteLines, type Report, type Rev } from './api';
   import ImpactSection from './ImpactSection.svelte';
+  import EffectsSection from './EffectsSection.svelte';
   import CheckoutNote from './CheckoutNote.svelte';
   import NoteCard from './NoteCard.svelte';
   import NoteComposer from './NoteComposer.svelte';
@@ -128,6 +129,13 @@
 
   {#if p.change.label}
     <ImpactSection {id} onbrowse={p.onbrowse} />
+  {/if}
+  {#if [...p.change.before, ...p.change.after].some((r) => r.path.endsWith('.rs'))}
+    <EffectsSection
+      {id}
+      paths={[p.change.before[0]?.path ?? null, p.change.after[0]?.path ?? null]}
+      onbrowse={p.onbrowse}
+    />
   {/if}
   <p class="keys">
     j / k next and previous · f item or whole file ({p.wholeFile ? 'whole file' : 'item'}) · m mark as read · n note · b browse files · F12 or ⌘-click a name: its definition

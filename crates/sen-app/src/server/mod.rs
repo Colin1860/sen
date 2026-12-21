@@ -13,6 +13,7 @@
 //! One module per part of the API; each adds its routes in `routes`.
 
 mod editor;
+mod effects;
 mod error;
 mod impact;
 mod marks;
@@ -76,6 +77,8 @@ pub struct Current {
     /// Each version's index for callers and definitions, built the first time it is asked
     /// for: `[base, head]`. `Err` keeps a failure's message, so it is not retried each time.
     indexes: [OnceLock<Result<Option<Arc<sen_core::nav::CodeIndex>>, String>>; 2],
+    /// Effects of both versions: built when the user asks, kept while the review is open.
+    effects: Mutex<effects::Job>,
 }
 
 impl Current {
@@ -88,6 +91,7 @@ impl Current {
             changes: report.change_ids.iter().cloned().zip(report.changes.iter().cloned()).collect(),
             review,
             indexes: Default::default(),
+            effects: Default::default(),
         })
     }
 
@@ -180,6 +184,7 @@ fn router(app: Arc<App>) -> Router {
         .merge(reviews::routes())
         .merge(notes::routes())
         .merge(impact::routes())
+        .merge(effects::routes())
         .merge(prefs::routes())
         .route_layer(middleware::from_fn_with_state(app.clone(), require_token));
     Router::new()

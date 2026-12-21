@@ -178,3 +178,34 @@ fn blobs_at_and_history_of_a_file() {
     assert!(repo.history("HEAD", Path::new("src/a.rs"), tomorrow, 10).unwrap().is_empty());
     assert_eq!(repo.history("HEAD", Path::new("src/a.rs"), 0, 1).unwrap().len(), 1);
 }
+
+#[test]
+fn export_writes_files_and_modes_but_no_symlinks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path().join("repo");
+    std::fs::create_dir_all(d.join("src")).unwrap();
+    git(&d, &["init", "-q"]);
+    std::fs::write(d.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(d.join("run.sh"), "#!/bin/sh\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(d.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("/etc", d.join("etc")).unwrap();
+    }
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-qm", "one"]);
+    std::fs::write(d.join("src/a.rs"), "changed in the checkout\n").unwrap();
+
+    let repo = Repo::open(&d).unwrap();
+    let out = tmp.path().join("export");
+    repo.export(&repo.resolve("HEAD").unwrap(), &out).unwrap();
+    assert_eq!(std::fs::read_to_string(out.join("src/a.rs")).unwrap(), "fn a() {}\n", "the commit, not the checkout");
+    assert!(!out.join("etc").exists(), "symlinks are left out");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(std::fs::metadata(out.join("run.sh")).unwrap().permissions().mode() & 0o111, 0o111);
+    }
+    assert!(repo.export(&repo.resolve("HEAD").unwrap(), &out).is_err(), "never into an existing folder");
+}

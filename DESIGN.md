@@ -329,7 +329,7 @@ Build in this order:
 
 **In a review,** put these at the top: a new lock, `try_lock` becoming `lock`, more work under a lock, a new order pair, and a lock reachable from a function on the real-time list.
 
-**Verified (Rust 1.97, x86_64 Linux, optimised build; step 1 only):**
+**Verified (Rust 1.97, x86_64 Linux, optimised build; step 1 only. Steps 2 and 3 since checked on aarch64 macOS, see "Implemented (milestones 5 and 6)"):**
 
 | Code | What the IR shows |
 |---|---|
@@ -366,6 +366,31 @@ Verified: `x[i]`, `unwrap()` and integer division keep a visible panic call. A b
 - `lock().unwrap()` can panic too (poisoning). Group it with the lock, or it hides the interesting ones.
 - `a + b` showed no panic in this release build, because overflow checks are off by default there. Use the real profile's setting.
 - Show the cause (bounds, unwrap, division, explicit) and hide panics inside cleanup code by default.
+
+### Implemented (milestones 5 and 6)
+
+**Building.** One "Build and analyse" click per review (in the sidebar, or under "What it does" on a change). For each version:
+
+- `git ls-tree` plus `cat-file` write the commit's regular files into `~/.cache/sen/trees/<commit>-<pid>`: never the checkout, no symlinks, nothing outside that folder. The copy is removed after the build, and leftovers from a crash after a day.
+- The packages that hold the changed `.rs` files are found from the nearest `Cargo.toml` (`cargo metadata --offline --no-deps`). Their library and binaries are built with `cargo rustc --release --offline -- --emit=llvm-ir=<file> -C codegen-units=1 -C debuginfo=line-tables-only`. Tests, benches and examples are not built, so test code shows as "no compiled code".
+- Cargo runs with a cleared environment: only `PATH`, `HOME`, the locale, `TMPDIR`, rustup's and cargo's homes and Apple's SDK variables. No token or credential reaches build scripts or proc macros. `RUSTUP_AUTO_INSTALL=0`.
+- Offline first. When cargo says a dependency is missing offline, the page explains and offers "Fetch dependencies online, this once", which runs `cargo fetch` and builds again.
+- Build output is shared per repository in `~/.cache/sen/target/<hash of the repo path>`, so the second version and later reviews build fast. It is pruned on each build: a repository's output after 14 days without use, and the oldest first above 8 GiB in all. Cached manifests (for callers) go after 30 days.
+- Results are kept in memory while the review is open, not on disk.
+
+**Analysis (`crates/jiro`).**
+
+- `ir`: a line-based reader of LLVM IR: functions, blocks with normal and unwind successors, calls (direct, through a pointer, inline asm) and the debug-info locations, scopes and inlining chains.
+- `known`: what a function is, by demangled name: locks by type and method (std, parking_lot via `lock_api`, tokio, spin), waits (condvar, channels, join, one-time init, barrier, park), system calls (std fs, net, stdio, process, sleep, spawn, clock, and libc), panics by cause, allocations (the allocator, `RawVec` growth, std's precompiled clones, `format!`). Everything else precompiled is "cannot tell". Out-of-memory and panic-in-cleanup paths are left out, as are hashbrown's hasher calls through a pointer.
+- `graph`: one node per function as debug info names it, whether compiled on its own or inlined. Edges come from inlining chains and from calls. Unwind-only blocks are skipped. Effects are summed callees first (strongly connected components), and each effect keeps the shortest chain of calls that leads to it, shown on hover.
+- `held`: per compiled function, from each lock taken, follow the normal control flow until a guard of the same protected type is dropped. Whatever can happen on the way happens under the lock. Reaching `ret` first means "the guard can leave the function still held". Pairs of locks give the order. A pair taken both ways is a possible deadlock. Locks are told apart by protected type only.
+- An item's effects are those of every function declared inside its lines in its file, closures included.
+
+**In the review.** Per change, "What it does" lists each effect as New, No longer or unchanged, with links to the line (before or after), and "While holding X" with what is newly done under that lock. The sidebar's "Effects" box shows possible deadlocks that are new in this MR, changes that do something new, changes with more under a lock, and changes that stopped doing something. Lock poisoning is shown with its lock, not on its own.
+
+**Checked** on a fixture crate built in the tests (`crates/jiro/tests/fixture`), on a two-commit demo in the app's tests (a new sleep, a lock now taken under another, a new deadlock pair), and by hand through the binary.
+
+**Known limits:** host target only; lock identity by type; async locks are reported as locks without their await points; the `cfg` and features are the defaults; a workspace with several packages builds only those holding changed files, so effects through another workspace crate are followed only as far as its generic code reaches.
 
 ## The backend boundary
 
@@ -571,8 +596,8 @@ If the sandbox cannot be started from outside, either run `sen` inside it and fo
 2. **Done.** Accounting, `Backend` trait, `sem-core` adapter with pooled entities, and the Rust check. Report moved, cosmetic, renamed and unexplained lines. Also `--group item|hunk` and `--backend sem|none`.
 3. **Done.** Minimal web UI: grouped changes, each as a whole item before/after, plus browsing and searching any file at both versions. Add `sen <MR url>` and the "Open in VS Code" button. All three themes, the picker and quiet mode are in.
 4. **Done.** Notes and reviewed marks, with re-anchoring, and go to definition / callers by name. Callers and reach come from sem-core's `EntityGraph` where it resolves them (see "Impact"), by name otherwise. Also the review history and dashboard, and churn per item as a fact. **This is the version to use on real MRs.**
-5. Effects engine, for one crate on the host target, with before/after. Locks step 1 first, then system calls, panics and allocations on the same call graph.
-6. Locks steps 2 and 3: work done under a lock, then lock order. Add the list of real-time functions, and the target that ships.
+5. **Done.** Effects engine (`jiro`), on the host target, with before/after per change and an overview of what is new. Locks, waits, system calls, panics and allocations on one call graph. See "Implemented (milestones 5 and 6)".
+6. **Done,** host target only: work done under a lock, guards that leave the function, and lock order with possible deadlocks. The list of real-time functions and the target that ships are left for later: no per-repository settings for now.
 7. Assembly panel. Reuses the build and caching from milestone 5.
 8. YAML, Nix and Python checks.
 9. rust-analyzer on an export of each version, opt-in: type hints in the code views (see "Type hints"), then resolved go to definition and references.
