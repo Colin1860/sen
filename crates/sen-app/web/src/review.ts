@@ -3,7 +3,7 @@ import type { Change, Report } from './api';
 import { groupOf, type Group } from './words';
 
 // The changelog first: it says what the change means to do.
-export const GROUPS: Group[] = ['changelog', 'reading', 'movedChanged', 'imports', 'moved', 'looks'];
+export const GROUPS: Group[] = ['changelog', 'reading', 'movedChanged', 'imports', 'ci', 'moved', 'looks'];
 
 /** Changes with their index in the report, in sidebar order: by group, then as reported. */
 export function inOrder(report: Report | null): (readonly [Change, number])[] {

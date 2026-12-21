@@ -1,10 +1,25 @@
 // How changes are described. Facts stay plain; whimsy lives elsewhere.
 import type { Caveat, Change, Churn, Evidence, How, Region } from './api';
 
-export type Group = 'changelog' | 'reading' | 'movedChanged' | 'imports' | 'moved' | 'looks';
+export type Group = 'changelog' | 'reading' | 'movedChanged' | 'imports' | 'ci' | 'moved' | 'looks';
+
+/** CI configuration: GitHub, GitLab, CircleCI, Buildkite, Azure, Jenkins, Woodpecker. */
+export function isCi(path: string): boolean {
+  return (
+    /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) ||
+    /^\.github\/actions\//.test(path) ||
+    /(^|\/)\.gitlab-ci\.ya?ml$/.test(path) ||
+    /^\.gitlab\/ci\//.test(path) ||
+    /^\.(circleci|buildkite|woodpecker)\//.test(path) ||
+    /^\.woodpecker\.ya?ml$/.test(path) ||
+    /^azure-pipelines\.ya?ml$/.test(path) ||
+    /(^|\/)Jenkinsfile$/.test(path)
+  );
+}
 
 export function groupOf(c: Change): Group {
   if (c.kind === 'changelog') return 'changelog';
+  if ([...c.after, ...c.before].some((r) => isCi(r.path))) return 'ci';
   switch (c.verdict.kind) {
     case 'Unexplained':
       return importsOnly(c) ? 'imports' : 'reading';
@@ -23,6 +38,7 @@ export const groupTitles: Record<Group, string> = {
   reading: 'Needs reading',
   movedChanged: 'Moved and changed',
   imports: 'Only imports',
+  ci: 'CI',
   moved: 'Moved',
   looks: 'Cosmetics',
 };
