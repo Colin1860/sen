@@ -611,6 +611,14 @@ After milestone 4, use it on 5-10 real MRs and let the misses set the order of t
 
 ### Later, unordered
 
+- **GitHub pull requests, like GitLab MRs.** Discussed on 2026-12-21; not started, waiting for a go-ahead. Read-only, same safety rules as `sen-gitlab`. About a day, mostly testing (public PR, a fork's PR, a private repo).
+  - Today GitLab sits only at the edge: `sen-gitlab` (URL, one API call, remote check), used from `session.rs` (open, fetch commits, `head_now`) and `Report.mr`. Analysis, store, effects and UI only see two commits. The store's `mr:<url>` key and kind `mr` fit PRs unchanged.
+  - Plan: a forge-neutral `ChangeRequest` (base, head, title, author, branches, web URL, forge, how its number is written: `!42` or `#42`) replaces `sen_gitlab::MergeRequest`. Pick the forge from the URL path (`/-/merge_requests/N` or `/pull/N`), which also covers GitHub Enterprise hosts. A `match` on the two, no trait yet.
+  - New `sen-github` crate the size of `sen-gitlab`: `GET /repos/{owner}/{repo}/pulls/{n}` (api.github.com, or `<host>/api/v3` for Enterprise), token from `GITHUB_TOKEN`/`GH_TOKEN`, else `gh auth token`, sent as `Authorization: Bearer` only to that host, no redirects, never stored or logged.
+  - Commits: fetch `refs/pull/N/head` and the base branch, objects only as today. GitHub's `base.sha` is the target branch tip, not the merge base: compute the merge base locally, as GitHub's "Files changed" does. Fork PRs work, since `refs/pull/N/head` lives in the base repository.
+  - Add `GITHUB_TOKEN`, `GH_TOKEN` and `GH_ENTERPRISE_TOKEN` to the variables removed from the editor's environment.
+  - UI: the forge's name instead of "GitLab" in links and "Asking GitLab…", and its number format.
+
 - **Commit by commit:** step through the MR one commit at a time, each with the same grouping, tags and read marks, next to the whole-MR view. Asked for on 2026-12-21; not started.
 
 - **Repeated edits:** show "same edit, 40 places" once and list the places that differ. Cheap after milestone 2 and probably the first to pull forward.
