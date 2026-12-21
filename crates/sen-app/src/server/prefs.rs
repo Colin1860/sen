@@ -22,8 +22,6 @@ struct Prefs {
     /// "day" or a theme id.
     #[serde(default)]
     theme: Option<String>,
-    #[serde(default)]
-    quiet: bool,
 }
 
 fn path() -> Option<PathBuf> {

@@ -1,4 +1,4 @@
-// A theme is only data: colour tokens, three pictures, lantern colours and one closing line.
+// A theme is only data: colour tokens, three pictures and one closing line.
 // Layout, wording of facts and the meaning of diff colours never depend on it. A fourth theme
 // is one more entry here.
 import meadowHeader from './art/meadow-header.svg?raw';
@@ -20,7 +20,6 @@ export type Theme = {
   title: string;
   /** CSS custom properties, without the leading `--`. */
   tokens: Record<string, string>;
-  lantern: { unlit: string; rim: string; rope: string; current: string };
   art: { header: string; crossing: string; closing: string; thumb: string };
   /** Shown when everything is read. */
   closing: string;
@@ -37,7 +36,6 @@ export const themes: Theme[] = [
       sub: '#46613F', sub2: '#3A5535', ln: '#4C6444', border: '#7FA266', action: '#2C6B35', tick: '#2C6B35',
       same: '#E9F5E0', add: '#FFF1C1', del: '#FCE4DD', sky: '#84C6EC', ht: '#12324A', hs: '#12324A',
     },
-    lantern: { unlit: '#FFFFFF', rim: '#4F86A6', rope: '#3F6F8C', current: '#12324A' },
     art: { header: meadowHeader, crossing: meadowCrossing, closing: meadowClosing, thumb: meadowThumb },
     closing: 'Nothing left but the wind.',
     crossingLabel: 'Susu carries the code along a path.',
@@ -50,7 +48,6 @@ export const themes: Theme[] = [
       sub: '#3F5F72', sub2: '#2F5066', ln: '#456274', border: '#6F97A8', action: '#B8432F', tick: '#2B6B52',
       same: '#E7F4EB', add: '#FFF0C8', del: '#FCE4E0', sky: '#A9D6EA', ht: '#14344C', hs: '#14344C',
     },
-    lantern: { unlit: '#FFFFFF', rim: '#5E8296', rope: '#5E8296', current: '#B23E2E' },
     art: { header: trainHeader, crossing: trainCrossing, closing: trainClosing, thumb: trainThumb },
     closing: 'Last train home.',
     crossingLabel: 'The code rides on a flat wagon behind the train.',
@@ -63,7 +60,6 @@ export const themes: Theme[] = [
       sub: '#6E3E2C', sub2: '#5F3023', ln: '#745240', border: '#B5793F', action: '#AD2E1E', tick: '#1F6156',
       same: '#E6F1E4', add: '#FFE9B8', del: '#FADDD3', sky: '#2F2857', ht: '#FFF3D6', hs: '#F3D9B0',
     },
-    lantern: { unlit: '#4A3F73', rim: '#B79BC0', rope: '#B79BC0', current: '#FFD36B' },
     art: { header: bathHeader, crossing: bathCrossing, closing: bathClosing, thumb: bathThumb },
     closing: 'The bathhouse is quiet.',
     crossingLabel: 'Susu carries the code over a red bridge.',

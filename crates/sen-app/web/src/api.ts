@@ -111,7 +111,7 @@ export const fileList = (rev: Rev) => readJson<string[]>('files', { rev });
 export const search = (rev: Rev, q: string) =>
   readJson<{ hits: GrepHit[]; truncated: boolean }>('search', { rev, q });
 
-export type Prefs = { theme: string | null; quiet: boolean };
+export type Prefs = { theme: string | null };
 export const prefs = () => readJson<Prefs>('prefs');
 export const savePrefs = (p: Prefs) => act('PUT', 'prefs', p);
 

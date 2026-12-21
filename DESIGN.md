@@ -41,11 +41,11 @@ The page "Theme picker" in the mockup is the one to follow. The other two pages 
 
 **Every playful element does a job:**
 
-- **Lanterns** in the header, one per change. Reading a change lights its lantern. They are also buttons that jump to the change.
+- **Progress** in the header: a bar and "n of m read". (Lanterns, one per change, were tried and removed: they did not scale to large reviews.)
 - **The crossing:** for moved code only, a small picture between before and after shows Susu bringing it over. It moves once, for about 1.5 seconds, then stays still.
 - **The closing scene** appears only when everything is read.
 
-**Keep it in the background.** The painted header is one slim strip, about 96 px high. The crossing is a small tile, about 104 x 98 px, not a full-height panel. The page ground is a pale tint, the code sits on near-white, and no picture is ever behind code. Full colour belongs to the pictures and the lanterns.
+**Keep it in the background.** The painted header is one slim strip, about 96 px high. The crossing is a small tile, about 104 x 98 px, not a full-height panel. The page ground is a pale tint, the code sits on near-white, and no picture is ever behind code. Full colour belongs to the pictures.
 
 **Themes**
 
@@ -59,7 +59,6 @@ The page "Theme picker" in the mockup is the one to follow. The other two pages 
 - **Follow the day:** meadow from 5:00, train from 12:00, bathhouse from 18:00. Change only when a review is opened, never in the middle of one.
 - A theme is only data: colour tokens, three pictures (header, crossing, closing scene) and one closing line. Layout, wording of facts and the meaning of diff colours never depend on it. A fourth theme must not need code changes.
 - Every theme must keep text contrast at 4.5:1 or better, also on the diff colours.
-- **Quiet mode** is separate from the theme, one click, and remembered: dots for lanterns, no pictures, plain wording. The theme's colours stay.
 
 Fonts: Zen Maru Gothic for the interface, M PLUS 1 Code for code. Bundle both.
 
@@ -67,7 +66,7 @@ A bit of whimsy is welcome in empty states, progress and moved code. For example
 
 - Keep it out of effects, "cannot tell", errors, trust prompts and anything about what is sent to an LLM. Those stay plain.
 - Code and `--json` output use the plain terms from this document: `Moved`, `Unexplained`.
-- Animations are short, never block, and respect the system's reduced-motion setting. Quiet mode turns all of it off.
+- Animations are short, never block, and respect the system's reduced-motion setting.
 - Draw original creatures. Do not copy Ghibli artwork or characters.
 
 ## Pipeline
@@ -647,7 +646,7 @@ After milestone 4, use it on 5-10 real MRs and let the misses set the order of t
 - Renames: only the item's own name and names bound inside it.
 - Grouping: per item by default, `--group hunk` to compare. May change after trying it on real MRs.
 - Server and UI (milestone 3): `axum` on 127.0.0.1 serves an embedded, prebuilt Svelte 5 + Vite + TypeScript frontend with Monaco, and a small JSON API. `build.rs` runs `npm ci` and `npm run build`, so building sen needs Node; `dist/` is not committed. The API needs the per-run token from the URL fragment, checks `Host`, and sends a strict CSP.
-- Themes are the mockup's three, as data in `web/src/themes.ts`. Theme and quiet mode are kept in `~/.config/sen/ui.json`.
+- Themes are the mockup's three, as data in `web/src/themes.ts`. The theme is kept in `~/.config/sen/ui.json`. (Quiet mode was removed.)
 - Browsing: file tree, find by name, text search (`git grep` at the commit), a before/after switch that is always visible. The place is kept in the URL fragment, so back and forward work.
 - Lock files (`Cargo.lock`, `flake.lock`, `package-lock.json`, …): one needs-reading change per file, shown whole.
 - Import caveats compare what a name means, not how it is written: `crate::`, `self::` and `super::` are resolved against the module path, and names defined in the item's old file count as imported from there.

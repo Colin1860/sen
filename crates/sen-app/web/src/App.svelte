@@ -65,7 +65,6 @@
 
   // Theme: "follow the day" is resolved when the review opens, never in the middle of it.
   let choice = $state<ThemeChoice>('day');
-  let quiet = $state(false);
   let theme = $state<Theme>(resolve('day'));
 
   $effect(() => {
@@ -76,7 +75,6 @@
   loadPrefs()
     .then((p) => {
       choice = p.theme ?? 'day';
-      quiet = p.quiet;
       theme = resolve(choice);
     })
     .catch(() => {});
@@ -84,12 +82,7 @@
   function chooseTheme(c: ThemeChoice) {
     choice = c;
     theme = resolve(c);
-    savePrefs({ theme: c, quiet });
-  }
-
-  function toggleQuiet() {
-    quiet = !quiet;
-    savePrefs({ theme: choice, quiet });
+    savePrefs({ theme: c });
   }
 
   /** Loads the review open on the server, with its read marks and notes. */
@@ -255,18 +248,13 @@
 <Header
   {report}
   {view}
-  {ordered}
   {selected}
-  {finished}
   {read}
   {saved}
   {theme}
   {choice}
-  {quiet}
-  onselect={select}
   onnavigate={(v) => navigate(v)}
   onchoose={chooseTheme}
-  onquiet={toggleQuiet}
 />
 <Toast />
 {#if choices}
@@ -301,10 +289,10 @@
     {#if finished}
       <main>
         <section class="closing">
-          {#if !quiet}<div class="scene" role="img" aria-label="All lanterns lit">{@html theme.art.closing}</div>{/if}
+          <div class="scene" role="img" aria-label="Every change read">{@html theme.art.closing}</div>
           <div class="closing-text">
             <div>
-              <h2>{quiet ? 'All changes read.' : theme.closing}</h2>
+              <h2>{theme.closing}</h2>
               <p>All {total} changes read.</p>
             </div>
             <button class="btn-ink" onclick={reviewAgain}>Review again</button>
@@ -320,7 +308,6 @@
         {wholeFile}
         {checkout}
         {theme}
-        {quiet}
         ontoggleread={() => toggleRead(selected)}
         onbrowse={browse}
         onedit={edit}

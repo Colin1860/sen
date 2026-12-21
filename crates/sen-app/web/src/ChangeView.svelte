@@ -23,7 +23,6 @@
     wholeFile: boolean;
     checkout: Checkout | null;
     theme: Theme;
-    quiet: boolean;
     ontoggleread: () => void;
     onbrowse: (rev: Rev, path: string, line: number) => void;
     onedit: (path: string, line: number) => void;
@@ -42,7 +41,7 @@
     { rev: 'base' as const, regions: p.change.before, word: 'Before', tone: sameCode(p.change) ? 'moved' : 'removed' },
     { rev: 'head' as const, regions: p.change.after, word: 'After', tone: sameCode(p.change) ? 'moved' : 'added' },
   ] as const);
-  const crossing = $derived(crosses(p.change) && !p.quiet);
+  const crossing = $derived(crosses(p.change));
   const mine = $derived(notes.of(p.index));
   const draftAt = $derived(notes.draft?.at ?? null);
   const id = $derived(p.report.change_ids[p.index]);
