@@ -100,6 +100,7 @@ Layout: changes on the left, grouped by kind; before/after code in the middle; n
 - Show where it sits: file, module, and for a method its `impl` header.
 - Very long items stay complete and scrollable, with jumps between changes. Nothing is folded by default.
 - One key switches between item and whole file.
+- The list of changes and the change itself scroll separately, below a fixed header. A newly selected change starts at its top, and `j` / `k` keep the selected entry in sight in the list. A click in the sidebar never scrolls the list.
 - Before and after scroll together by default, lined up on their first changed line, so inserted lines elsewhere in the file do not throw them apart. A "Scroll together" checkbox above the panes turns it off for the session; turning it back on lines the panes up again.
 - For moved code, show the old and the new surroundings. That is where a move can change behaviour.
 

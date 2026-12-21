@@ -143,6 +143,13 @@
   // An unchanged file picked in the review's file tree, shown in place of the change.
   let peek = $state<string | null>(null);
 
+  // The change scrolls on its own, next to the list; each one starts at its top.
+  let content = $state<HTMLDivElement>();
+  $effect(() => {
+    void [selected, peek, finished];
+    content?.scrollTo({ top: 0 });
+  });
+
   function select(i: number) {
     peek = null;
     wholeFile = false;
@@ -301,6 +308,7 @@
 {:else}
   <div class="layout">
     <ChangeList {report} {ordered} selected={finished ? null : selected} {read} onselect={select} onpeek={(path) => (peek = path)} {peek} />
+    <div class="content" bind:this={content}>
     {#if peek}
       <FilePeek
         path={peek}
@@ -339,11 +347,14 @@
         ondefinition={goToDefinition}
       />
     {/if}
+    </div>
   </div>
 {/if}
 
 <style>
-  .layout { display: grid; grid-template-columns: 240px 1fr; gap: 24px; padding: 20px 28px 40px 12px; }
+  /* The list and the change scroll separately, below the header (96px). */
+  .layout { display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 12px; height: calc(100vh - 96px); }
+  .content { min-width: 0; overflow-y: auto; padding: 20px 28px 40px 12px; }
   .message { padding: 28px; }
   main { min-width: 0; }
   .closing { background: var(--paper); border-radius: 14px; overflow: hidden; max-width: 720px; }

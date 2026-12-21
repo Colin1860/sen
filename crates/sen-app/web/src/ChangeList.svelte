@@ -24,12 +24,30 @@
   /** Items the change takes away or adds, counted. */
   const removed = $derived(report.changes.filter((c) => lifecycle(c) === 'removed').length);
   const added = $derived(report.changes.filter((c) => lifecycle(c) === 'new').length);
+
+  // Keep the selected change in sight when it changes from elsewhere (j / k, marking as
+  // read). Not after a click in here: the list must not jump under the pointer.
+  let aside: HTMLElement;
+  let clicked: number | null = null;
+  let last: number | null | undefined;
+  function choose(i: number) {
+    clicked = i;
+    onselect(i);
+  }
+  $effect(() => {
+    const now = selected;
+    if (last !== undefined && now !== last && now !== clicked) {
+      aside.querySelector('.item.on')?.scrollIntoView({ block: 'nearest' });
+    }
+    last = now;
+    clicked = null;
+  });
   $effect(() => follow(`${report.base}..${report.head}`));
 </script>
 
-<aside>
-  <FileTreeBox {report} {ordered} {selected} {onselect} {onpeek} {peek} />
-  <EffectsPanel {report} {onselect} />
+<aside bind:this={aside}>
+  <FileTreeBox {report} {ordered} {selected} onselect={choose} {onpeek} {peek} />
+  <EffectsPanel {report} onselect={choose} />
   {#if removed || added}
     <p class="tally">
       {#if removed}<span class="tag removed">{removed} removed</span>{/if}
@@ -40,7 +58,7 @@
     {#if inGroup(g).length}
       <h2>{groupTitles[g]}</h2>
       {#each inGroup(g) as [c, i] (i)}
-        <button class={['item', { on: i === selected }]} onclick={() => onselect(i)}>
+        <button class={['item', { on: i === selected }]} onclick={() => choose(i)}>
           <span class={['code', { gone: lifecycle(c) === 'removed' }]}>{name(c)}</span>
           <small>
             {#if lifecycle(c)}<span class={['tag', tagOf(c)?.cls]}>{tagOf(c)?.word}</span>{/if}
@@ -61,6 +79,7 @@
 </aside>
 
 <style>
+  aside { min-height: 0; overflow-y: auto; padding: 20px 0 40px 12px; }
   h2 { font-size: 15px; margin: 18px 0 6px 12px; }
   h2:first-child, .tally + h2 { margin-top: 4px; }
   .tally { margin: 0 0 12px 12px; }
@@ -68,6 +87,7 @@
     display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; min-height: 48px; text-align: left;
     background: transparent; border: 0; border-radius: 10px; padding: 6px 12px; color: var(--ink);
   }
+  .item { scroll-margin: 12px 0; }
   .item:hover { background: var(--hover); }
   .item.on { background: var(--paper); }
   .item small { grid-column: 1; color: var(--sub); font-size: 13px; }
